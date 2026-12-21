@@ -4,17 +4,23 @@ import {
   BellOff,
   EyeOff,
   LogOut,
+  Monitor,
+  Moon,
   RefreshCw,
   Shield,
   Smartphone,
+  Sun,
   Trash2,
   X,
 } from 'lucide-react';
 import { api } from '../api/client';
 import type { Session } from '../types';
+import type { ThemeMode } from '../store/theme';
 
 interface SettingsModalProps {
   account: string;
+  themeMode: ThemeMode;
+  onChangeTheme: (mode: ThemeMode) => void;
   onClose: () => void;
   onSync: () => Promise<void>;
   onLogout: () => void;
@@ -32,7 +38,14 @@ function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
   return out;
 }
 
-export function SettingsModal({ account, onClose, onSync, onLogout }: SettingsModalProps) {
+export function SettingsModal({
+  account,
+  themeMode,
+  onChangeTheme,
+  onClose,
+  onSync,
+  onLogout,
+}: SettingsModalProps) {
   const [sessions, setSessions] = useState<Session[]>([]);
   const [currentSessionId, setCurrentSessionId] = useState('');
   const [pushSupported, setPushSupported] = useState(false);
@@ -123,28 +136,66 @@ export function SettingsModal({ account, onClose, onSync, onLogout }: SettingsMo
     }
   };
 
+  const themeOptions: { value: ThemeMode; label: string; icon: typeof Monitor }[] = [
+    { value: 'system', label: 'System', icon: Monitor },
+    { value: 'light', label: 'Light', icon: Sun },
+    { value: 'dark', label: 'Dark', icon: Moon },
+  ];
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs">
-      <div className="flex max-h-[85vh] w-full max-w-lg flex-col rounded-2xl border border-slate-800 bg-[#1b1d24] shadow-2xl">
-        <div className="flex items-center justify-between border-b border-slate-800 px-5 py-4">
-          <h2 className="text-base font-semibold text-white">Settings</h2>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs dark:bg-black/70">
+      <div className="flex max-h-[85vh] w-full max-w-lg flex-col rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-[#1b1d24]">
+        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4 dark:border-slate-800">
+          <h2 className="text-base font-semibold text-slate-900 dark:text-white">Settings</h2>
           <button
             onClick={onClose}
-            className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
+            className="rounded-lg p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
         <div className="flex-1 space-y-6 overflow-y-auto p-5">
+          {/* Appearance */}
+          <section className="rounded-xl border border-slate-200 bg-[#f6f7f9] p-4 dark:border-slate-800 dark:bg-[#121318]">
+            <div className="mb-3">
+              <div className="text-sm font-medium text-slate-900 dark:text-white">Appearance</div>
+              <div className="text-xs text-slate-500 dark:text-slate-400">
+                Choose light, dark, or match your OS theme
+              </div>
+            </div>
+            <div className="grid grid-cols-3 gap-1.5 rounded-xl bg-slate-200/70 p-1 dark:bg-[#1b1d24]">
+              {themeOptions.map(({ value, label, icon: Icon }) => {
+                const active = themeMode === value;
+                return (
+                  <button
+                    key={value}
+                    type="button"
+                    onClick={() => onChangeTheme(value)}
+                    className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-medium transition ${
+                      active
+                        ? 'bg-white text-slate-900 shadow-xs dark:bg-[#2c6bed] dark:text-white'
+                        : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+                    }`}
+                  >
+                    <Icon className="h-3.5 w-3.5" />
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+
           {/* Linked Account */}
-          <section className="rounded-xl border border-slate-800 bg-[#121318] p-4">
+          <section className="rounded-xl border border-slate-200 bg-[#f6f7f9] p-4 dark:border-slate-800 dark:bg-[#121318]">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-3">
-                <Smartphone className="h-5 w-5 text-blue-400" />
+                <Smartphone className="h-5 w-5 text-blue-600 dark:text-blue-400" />
                 <div>
-                  <div className="text-xs text-slate-400">Linked Signal Account</div>
-                  <div className="text-sm font-medium text-white">
+                  <div className="text-xs text-slate-500 dark:text-slate-400">
+                    Linked Signal Account
+                  </div>
+                  <div className="text-sm font-medium text-slate-900 dark:text-white">
                     {account || 'Not linked'}
                   </div>
                 </div>
@@ -152,7 +203,7 @@ export function SettingsModal({ account, onClose, onSync, onLogout }: SettingsMo
               <button
                 onClick={handleSync}
                 disabled={syncing}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800 disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-transparent dark:text-slate-200 dark:hover:bg-slate-800"
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
                 Resync
@@ -161,17 +212,19 @@ export function SettingsModal({ account, onClose, onSync, onLogout }: SettingsMo
           </section>
 
           {/* Web Push Notifications */}
-          <section className="space-y-3 rounded-xl border border-slate-800 bg-[#121318] p-4">
+          <section className="space-y-3 rounded-xl border border-slate-200 bg-[#f6f7f9] p-4 dark:border-slate-800 dark:bg-[#121318]">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2.5">
                 {pushEnabled ? (
-                  <Bell className="h-5 w-5 text-emerald-400" />
+                  <Bell className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
                 ) : (
                   <BellOff className="h-5 w-5 text-slate-400" />
                 )}
                 <div>
-                  <div className="text-sm font-medium text-white">Web Push Notifications</div>
-                  <div className="text-xs text-slate-400">
+                  <div className="text-sm font-medium text-slate-900 dark:text-white">
+                    Web Push Notifications
+                  </div>
+                  <div className="text-xs text-slate-500 dark:text-slate-400">
                     End-to-end encrypted VAPID background alerts
                   </div>
                 </div>
@@ -182,7 +235,7 @@ export function SettingsModal({ account, onClose, onSync, onLogout }: SettingsMo
                   onClick={() => void togglePush(!pushEnabled)}
                   className={`rounded-lg px-3 py-1.5 text-xs font-medium transition ${
                     pushEnabled
-                      ? 'bg-slate-800 text-slate-200 hover:bg-slate-700'
+                      ? 'bg-slate-200 text-slate-800 hover:bg-slate-300 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'
                       : 'bg-[#2c6bed] text-white hover:bg-blue-600'
                   }`}
                 >
@@ -192,7 +245,7 @@ export function SettingsModal({ account, onClose, onSync, onLogout }: SettingsMo
             </div>
 
             {!pushSupported && (
-              <p className="rounded-lg bg-amber-500/10 p-2.5 text-xs text-amber-200">
+              <p className="rounded-lg bg-amber-100 p-2.5 text-xs text-amber-900 dark:bg-amber-500/10 dark:text-amber-200">
                 {isIOS && !isStandalone
                   ? 'On iOS, tap Share → "Add to Home Screen" and open SignalRelay from your Home Screen to enable Web Push notifications.'
                   : 'Web Push requires HTTPS and a supported browser Service Worker.'}
@@ -200,7 +253,7 @@ export function SettingsModal({ account, onClose, onSync, onLogout }: SettingsMo
             )}
 
             {pushSupported && (
-              <label className="flex cursor-pointer items-center justify-between border-t border-slate-800 pt-3 text-xs text-slate-300">
+              <label className="flex cursor-pointer items-center justify-between border-t border-slate-200 pt-3 text-xs text-slate-700 dark:border-slate-800 dark:text-slate-300">
                 <span className="flex items-center gap-2">
                   <EyeOff className="h-4 w-4 text-slate-400" />
                   Hide message preview in notifications
@@ -214,12 +267,12 @@ export function SettingsModal({ account, onClose, onSync, onLogout }: SettingsMo
               </label>
             )}
 
-            {pushMsg && <p className="text-xs text-blue-300">{pushMsg}</p>}
+            {pushMsg && <p className="text-xs text-blue-600 dark:text-blue-300">{pushMsg}</p>}
           </section>
 
           {/* Active Sessions */}
           <section className="space-y-2.5">
-            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
+            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
               <Shield className="h-3.5 w-3.5" />
               Active Devices ({sessions.length})
             </div>
@@ -229,13 +282,13 @@ export function SettingsModal({ account, onClose, onSync, onLogout }: SettingsMo
                 return (
                   <div
                     key={s.id}
-                    className="flex items-center justify-between rounded-xl border border-slate-800 bg-[#121318] px-3.5 py-2.5"
+                    className="flex items-center justify-between rounded-xl border border-slate-200 bg-[#f6f7f9] px-3.5 py-2.5 dark:border-slate-800 dark:bg-[#121318]"
                   >
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2 text-sm font-medium text-slate-100">
+                      <div className="flex items-center gap-2 text-sm font-medium text-slate-900 dark:text-slate-100">
                         <span className="truncate">{s.label || 'Web Session'}</span>
                         {isCurrent && (
-                          <span className="rounded-full bg-blue-500/20 px-2 py-0.5 text-[10px] text-blue-300">
+                          <span className="rounded-full bg-blue-100 px-2 py-0.5 text-[10px] text-blue-700 dark:bg-blue-500/20 dark:text-blue-300">
                             This device
                           </span>
                         )}
@@ -247,7 +300,7 @@ export function SettingsModal({ account, onClose, onSync, onLogout }: SettingsMo
                     {!isCurrent && (
                       <button
                         onClick={() => void handleRevokeSession(s.id)}
-                        className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-rose-400"
+                        className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-200 hover:text-rose-600 dark:hover:bg-slate-800 dark:hover:text-rose-400"
                         title="Revoke session"
                       >
                         <Trash2 className="h-4 w-4" />
@@ -260,10 +313,10 @@ export function SettingsModal({ account, onClose, onSync, onLogout }: SettingsMo
           </section>
         </div>
 
-        <div className="flex items-center justify-end border-t border-slate-800 px-5 py-3.5">
+        <div className="flex items-center justify-end border-t border-slate-200 px-5 py-3.5 dark:border-slate-800">
           <button
             onClick={onLogout}
-            className="inline-flex items-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-2 text-xs font-medium text-rose-300 hover:bg-rose-500/20"
+            className="inline-flex items-center gap-2 rounded-xl border border-rose-300 bg-rose-50 px-4 py-2 text-xs font-medium text-rose-700 hover:bg-rose-100 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300 dark:hover:bg-rose-500/20"
           >
             <LogOut className="h-4 w-4" />
             Sign Out

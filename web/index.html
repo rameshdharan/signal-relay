@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" class="dark">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta
@@ -13,8 +13,21 @@
     <link rel="icon" type="image/svg+xml" href="/icons/icon.svg" />
     <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
     <title>SignalRelay</title>
+    <script>
+      (function () {
+        try {
+          var mode = localStorage.getItem('sr_theme') || 'system';
+          var prefersDark =
+            window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+          var isDark = mode === 'dark' || (mode === 'system' && prefersDark);
+          document.documentElement.classList.toggle('dark', isDark);
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute('content', isDark ? '#1b1d24' : '#f6f7f9');
+        } catch (e) {}
+      })();
+    </script>
   </head>
-  <body class="bg-[#121318] text-slate-100 antialiased selection:bg-blue-500/30">
+  <body class="bg-white text-slate-900 antialiased selection:bg-blue-500/25 dark:bg-[#121318] dark:text-slate-100">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

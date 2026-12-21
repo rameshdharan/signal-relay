@@ -85,12 +85,12 @@ export function MessageThread({
   };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col bg-[#121318]">
+    <div className="flex min-h-0 flex-1 flex-col bg-white dark:bg-[#121318]">
       {/* Header */}
-      <div className="safe-top flex items-center gap-3 border-b border-slate-800/80 bg-[#16181f] px-4 py-3">
+      <div className="safe-top flex items-center gap-3 border-b border-slate-200 bg-[#f6f7f9] px-4 py-3 dark:border-slate-800/80 dark:bg-[#16181f]">
         <button
           onClick={onBack}
-          className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white md:hidden"
+          className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-200 hover:text-slate-900 md:hidden dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
           aria-label="Back to conversations"
         >
           <ArrowLeft className="h-5 w-5" />
@@ -102,8 +102,10 @@ export function MessageThread({
           avatarUrl={conversation.has_avatar ? api.conversationAvatarUrl(conversation.id) : undefined}
         />
         <div className="min-w-0 flex-1">
-          <h2 className="truncate text-sm font-semibold text-white">{conversation.title}</h2>
-          <p className="truncate text-xs text-slate-400">
+          <h2 className="truncate text-sm font-semibold text-slate-900 dark:text-white">
+            {conversation.title}
+          </h2>
+          <p className="truncate text-xs text-slate-500 dark:text-slate-400">
             {typers.length > 0
               ? conversation.type === 'group'
                 ? `${typers.map((t) => t.sender_name || 'Someone').join(', ')} typing...`
@@ -128,7 +130,7 @@ export function MessageThread({
             <button
               onClick={onLoadMore}
               disabled={loadingMore}
-              className="rounded-full border border-slate-700 bg-[#1b1d24] px-4 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-800 disabled:opacity-50"
+              className="rounded-full border border-slate-300 bg-slate-100 px-4 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-200 disabled:opacity-50 dark:border-slate-700 dark:bg-[#1b1d24] dark:text-slate-300 dark:hover:bg-slate-800"
             >
               {loadingMore ? 'Loading...' : 'Load older messages'}
             </button>
@@ -167,7 +169,7 @@ export function MessageThread({
               <div key={msg.client_id || msg.id} id={`msg-ts-${msg.signal_timestamp}`}>
                 {showDateDivider && (
                   <div className="my-4 flex justify-center">
-                    <span className="rounded-full bg-slate-800/80 px-3 py-1 text-[11px] font-medium text-slate-400">
+                    <span className="rounded-full bg-slate-100 px-3 py-1 text-[11px] font-medium text-slate-500 dark:bg-slate-800/80 dark:text-slate-400">
                       {formatDateDivider(msg.signal_timestamp)}
                     </span>
                   </div>
@@ -199,7 +201,7 @@ export function MessageThread({
                     } flex flex-col`}
                   >
                     {showSenderName && (
-                      <span className="mb-1 ml-1 text-[11px] font-medium text-slate-400">
+                      <span className="mb-1 ml-1 text-[11px] font-medium text-slate-500 dark:text-slate-400">
                         {msg.sender_name || msg.sender_id}
                       </span>
                     )}
@@ -222,10 +224,10 @@ export function MessageThread({
                       <div
                         className={`rounded-2xl px-3.5 py-2 text-sm shadow-xs transition-all ${
                           msg.is_deleted
-                            ? 'border border-slate-700/70 bg-slate-900/50 text-slate-500 italic'
+                            ? 'border border-slate-300 bg-slate-100 text-slate-500 italic dark:border-slate-700/70 dark:bg-slate-900/50 dark:text-slate-500'
                             : msg.is_outgoing
                               ? 'bg-[#2c6bed] text-white'
-                              : 'bg-[#232630] text-slate-100'
+                              : 'bg-[#e9ecf2] text-slate-900 dark:bg-[#232630] dark:text-slate-100'
                         } ${isHighlighted ? 'ring-2 ring-amber-400' : ''}`}
                       >
                         {/* Reply Quote Block */}
@@ -236,7 +238,7 @@ export function MessageThread({
                             className={`mb-2 block w-full rounded-lg border-l-2 px-2.5 py-1.5 text-left text-xs ${
                               msg.is_outgoing
                                 ? 'border-white/70 bg-black/20 text-blue-100'
-                                : 'border-blue-400 bg-black/25 text-slate-300'
+                                : 'border-blue-500 bg-black/5 text-slate-700 dark:border-blue-400 dark:bg-black/25 dark:text-slate-300'
                             }`}
                           >
                             <div className="truncate font-semibold opacity-90">
@@ -277,8 +279,8 @@ export function MessageThread({
                         <div
                           className={`mt-1 flex items-center justify-end gap-1 text-[10px] ${
                             msg.is_outgoing && !msg.is_deleted
-                              ? 'text-blue-100/80'
-                              : 'text-slate-400'
+                              ? 'text-blue-100/85'
+                              : 'text-slate-500 dark:text-slate-400'
                           }`}
                         >
                           <span>{formatMessageTime(msg.signal_timestamp)}</span>
@@ -304,7 +306,7 @@ export function MessageThread({
                       {pickerMsgId === msg.id && (
                         <div
                           onClick={(e) => e.stopPropagation()}
-                          className={`absolute -top-11 z-20 flex items-center gap-1 rounded-full border border-slate-700 bg-[#1b1d24] px-2 py-1 shadow-xl ${
+                          className={`absolute -top-11 z-20 flex items-center gap-1 rounded-full border border-slate-200 bg-white px-2 py-1 shadow-xl dark:border-slate-700 dark:bg-[#1b1d24] ${
                             msg.is_outgoing ? 'right-0' : 'left-0'
                           }`}
                         >
@@ -318,7 +320,7 @@ export function MessageThread({
                                   setPickerMsgId(null);
                                 }}
                                 className={`rounded-full p-1 text-base transition hover:scale-125 ${
-                                  mine ? 'bg-blue-500/30' : ''
+                                  mine ? 'bg-blue-500/20 dark:bg-blue-500/30' : ''
                                 }`}
                               >
                                 {emoji}
@@ -338,8 +340,8 @@ export function MessageThread({
                             onClick={() => onReact(msg, emoji, info.mine)}
                             className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs transition ${
                               info.mine
-                                ? 'border-blue-500/60 bg-blue-500/20 text-blue-200'
-                                : 'border-slate-700 bg-[#1b1d24] text-slate-200 hover:border-slate-600'
+                                ? 'border-blue-400 bg-blue-50 text-blue-700 dark:border-blue-500/60 dark:bg-blue-500/20 dark:text-blue-200'
+                                : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 dark:border-slate-700 dark:bg-[#1b1d24] dark:text-slate-200 dark:hover:border-slate-600'
                             }`}
                           >
                             <span>{emoji}</span>
@@ -357,7 +359,7 @@ export function MessageThread({
           {/* Live Typing Indicator Bubble */}
           {typers.length > 0 && (
             <div className="mt-1 flex items-center gap-2">
-              <div className="flex items-center gap-1 rounded-2xl bg-[#232630] px-3.5 py-2.5">
+              <div className="flex items-center gap-1 rounded-2xl bg-[#e9ecf2] px-3.5 py-2.5 dark:bg-[#232630]">
                 <span className="h-2 w-2 animate-bounce rounded-full bg-slate-400 [animation-delay:-0.2s]" />
                 <span className="h-2 w-2 animate-bounce rounded-full bg-slate-400 [animation-delay:-0.1s]" />
                 <span className="h-2 w-2 animate-bounce rounded-full bg-slate-400" />
@@ -432,7 +434,7 @@ function MessageActions({
       <button
         type="button"
         onClick={onTogglePicker}
-        className="rounded-lg p-1 text-slate-500 hover:bg-slate-800 hover:text-slate-200"
+        className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-800 dark:text-slate-500 dark:hover:bg-slate-800 dark:hover:text-slate-200"
         title="React"
       >
         <Smile className="h-3.5 w-3.5" />
@@ -440,7 +442,7 @@ function MessageActions({
       <button
         type="button"
         onClick={onReply}
-        className="rounded-lg p-1 text-slate-500 hover:bg-slate-800 hover:text-slate-200"
+        className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-800 dark:text-slate-500 dark:hover:bg-slate-800 dark:hover:text-slate-200"
         title="Reply"
       >
         <Reply className="h-3.5 w-3.5" />
@@ -449,7 +451,7 @@ function MessageActions({
         <button
           type="button"
           onClick={onDelete}
-          className="rounded-lg p-1 text-slate-500 hover:bg-slate-800 hover:text-rose-400"
+          className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-rose-600 dark:text-slate-500 dark:hover:bg-slate-800 dark:hover:text-rose-400"
           title="Delete for everyone"
         >
           <Trash2 className="h-3.5 w-3.5" />
@@ -504,7 +506,7 @@ function AttachmentView({
 
   if (ct.startsWith('video/')) {
     return (
-      <div className="overflow-hidden rounded-xl bg-black/40">
+      <div className="overflow-hidden rounded-xl bg-black/20 dark:bg-black/40">
         <video
           src={url}
           controls
@@ -517,7 +519,7 @@ function AttachmentView({
 
   if (ct.startsWith('audio/') || attachment.voice_note) {
     return (
-      <div className="min-w-[220px] rounded-xl bg-black/20 p-2">
+      <div className="min-w-[220px] rounded-xl bg-black/10 p-2 dark:bg-black/20">
         {attachment.voice_note && (
           <div className="mb-1 text-[10px] font-medium uppercase tracking-wider opacity-75">
             Voice Note
@@ -533,7 +535,9 @@ function AttachmentView({
       href={api.attachmentUrl(attachment.id, true)}
       download={attachment.filename}
       className={`flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs transition ${
-        isOutgoing ? 'bg-black/20 hover:bg-black/30' : 'bg-black/25 hover:bg-black/40'
+        isOutgoing
+          ? 'bg-black/20 hover:bg-black/30'
+          : 'bg-black/5 hover:bg-black/10 dark:bg-black/25 dark:hover:bg-black/40'
       }`}
     >
       <FileText className="h-5 w-5 shrink-0 opacity-80" />

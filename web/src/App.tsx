@@ -15,6 +15,7 @@ import {
   saveCachedConversations,
   saveCachedMessages,
 } from './store/idb';
+import { useTheme } from './store/theme';
 import type { Contact, Message, SetupStatus, StagedUpload, TypingEvent } from './types';
 import { LoginScreen } from './components/LoginScreen';
 import { SetupWizard } from './components/SetupWizard';
@@ -26,6 +27,8 @@ import { SettingsModal } from './components/SettingsModal';
 type AuthPhase = 'loading' | 'unauthenticated' | 'setup' | 'ready';
 
 export function App() {
+  const { mode: themeMode, resolved: resolvedTheme, setMode: setThemeMode, toggleLightDark } =
+    useTheme();
   const [phase, setPhase] = useState<AuthPhase>('loading');
   const [setupStatus, setSetupStatus] = useState<SetupStatus>({
     daemon_connected: false,
@@ -406,14 +409,20 @@ export function App() {
 
   if (phase === 'loading') {
     return (
-      <div className="flex h-full w-full items-center justify-center bg-[#121318] text-sm text-slate-400">
+      <div className="flex h-full w-full items-center justify-center bg-white text-sm text-slate-500 dark:bg-[#121318] dark:text-slate-400">
         Connecting to SignalRelay...
       </div>
     );
   }
 
   if (phase === 'unauthenticated') {
-    return <LoginScreen onLoggedIn={() => void bootstrap()} />;
+    return (
+      <LoginScreen
+        resolvedTheme={resolvedTheme}
+        onToggleTheme={toggleLightDark}
+        onLoggedIn={() => void bootstrap()}
+      />
+    );
   }
 
   if (phase === 'setup') {
@@ -431,7 +440,7 @@ export function App() {
   const activeHasMore = selectedConvId ? chatState.hasMoreByConv[selectedConvId] ?? false : false;
 
   return (
-    <div className="flex h-full w-full overflow-hidden bg-[#121318] text-slate-100">
+    <div className="flex h-full w-full overflow-hidden bg-white text-slate-900 dark:bg-[#121318] dark:text-slate-100">
       {/* Sidebar: full width on mobile when no chat selected, fixed 340px on desktop */}
       <div
         className={`${
@@ -446,6 +455,8 @@ export function App() {
           wsConnected={wsConnected}
           daemonConnected={setupStatus.daemon_connected}
           syncing={syncing}
+          resolvedTheme={resolvedTheme}
+          onToggleTheme={toggleLightDark}
           onSelect={setSelectedConvId}
           onCreateConversation={handleCreateConversation}
           onSync={() => void handleSync()}
@@ -484,10 +495,12 @@ export function App() {
           </>
         ) : (
           <div className="flex h-full flex-col items-center justify-center p-8 text-center text-slate-500">
-            <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-[#1b1d24] text-blue-500 ring-1 ring-slate-800">
+            <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-slate-100 text-blue-600 ring-1 ring-slate-200 dark:bg-[#1b1d24] dark:text-blue-500 dark:ring-slate-800">
               <MessageSquare className="h-8 w-8" />
             </div>
-            <h2 className="text-base font-medium text-slate-200">Select a conversation</h2>
+            <h2 className="text-base font-medium text-slate-800 dark:text-slate-200">
+              Select a conversation
+            </h2>
             <p className="mt-1 max-w-xs text-xs text-slate-500">
               Messages sync in real time with your phone and Signal Desktop through your macOS host.
             </p>
@@ -498,6 +511,8 @@ export function App() {
       {showSettings && (
         <SettingsModal
           account={setupStatus.account}
+          themeMode={themeMode}
+          onChangeTheme={setThemeMode}
           onClose={() => setShowSettings(false)}
           onSync={handleSync}
           onLogout={() => void handleLogout()}

@@ -55,7 +55,7 @@ export function Avatar({ id, name, type = 'direct', avatarUrl, size = 'md' }: Av
   if (type === 'note_to_self') {
     return (
       <div
-        className={`${dims} flex shrink-0 items-center justify-center rounded-full bg-blue-600/20 text-blue-400 ring-1 ring-blue-500/30`}
+        className={`${dims} flex shrink-0 items-center justify-center rounded-full bg-blue-50 text-blue-600 ring-1 ring-blue-200 dark:bg-blue-600/20 dark:text-blue-400 dark:ring-blue-500/30`}
       >
         <Bookmark className="h-4 w-4" />
       </div>
@@ -64,7 +64,7 @@ export function Avatar({ id, name, type = 'direct', avatarUrl, size = 'md' }: Av
 
   if (avatarUrl && !failed) {
     return (
-      <div className={`${dims} shrink-0 overflow-hidden rounded-full bg-slate-800 select-none`}>
+      <div className={`${dims} shrink-0 overflow-hidden rounded-full bg-slate-200 select-none dark:bg-slate-800`}>
         <img
           src={avatarUrl}
           alt={name}
