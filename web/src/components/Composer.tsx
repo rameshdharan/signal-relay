@@ -1,0 +1,392 @@
+import { useEffect, useRef, useState } from 'react';
+import { Mic, Paperclip, Send, Smile, Square, X, FileText } from 'lucide-react';
+import type { Message, StagedUpload } from '../types';
+import { api } from '../api/client';
+
+const QUICK_EMOJIS = [
+  '😀', '😂', '🥰', '😎', '🤔', '😭', '🙏', '🔥',
+  '❤️', '👍', '👎', '🎉', '✨', '👀', '💯', '🚀',
+];
+
+interface ComposerProps {
+  conversationId: string;
+  replyTo: Message | null;
+  disabled?: boolean;
+  onClearReply: () => void;
+  onSend: (payload: {
+    body: string;
+    uploads: StagedUpload[];
+    voiceNote?: boolean;
+    replyTo: Message | null;
+  }) => Promise<void>;
+}
+
+export function Composer({
+  conversationId,
+  replyTo,
+  disabled,
+  onClearReply,
+  onSend,
+}: ComposerProps) {
+  const [text, setText] = useState('');
+  const [uploads, setUploads] = useState<StagedUpload[]>([]);
+  const [uploading, setUploading] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [showEmoji, setShowEmoji] = useState(false);
+  const [error, setError] = useState('');
+
+  // Voice note recording state
+  const [recording, setRecording] = useState(false);
+  const [recordSeconds, setRecordSeconds] = useState(0);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
+  const recordTimerRef = useRef<number | null>(null);
+
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const lastTypingSentRef = useRef<number>(0);
+  const typingStopTimerRef = useRef<number | null>(null);
+
+  // Reset typing timers when switching conversations
+  useEffect(() => {
+    setError('');
+    return () => {
+      if (typingStopTimerRef.current) {
+        window.clearTimeout(typingStopTimerRef.current);
+      }
+    };
+  }, [conversationId]);
+
+  const emitTyping = (action: 'started' | 'stopped') => {
+    void api.sendTyping(conversationId, action).catch(() => {});
+  };
+
+  const handleTextChange = (val: string) => {
+    setText(val);
+    const el = textareaRef.current;
+    if (el) {
+      el.style.height = 'auto';
+      el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+    }
+
+    const now = Date.now();
+    if (val.trim().length > 0) {
+      if (now - lastTypingSentRef.current > 4000) {
+        lastTypingSentRef.current = now;
+        emitTyping('started');
+      }
+      if (typingStopTimerRef.current) {
+        window.clearTimeout(typingStopTimerRef.current);
+      }
+      typingStopTimerRef.current = window.setTimeout(() => {
+        emitTyping('stopped');
+        lastTypingSentRef.current = 0;
+      }, 5000);
+    }
+  };
+
+  const handleFiles = async (fileList: FileList | File[]) => {
+    const files = Array.from(fileList);
+    if (files.length === 0) return;
+    setError('');
+    setUploading(true);
+    try {
+      const staged = await api.uploadAttachments(files);
+      setUploads((prev) => [...prev, ...staged]);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Upload failed');
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const handlePaste = (e: React.ClipboardEvent) => {
+    const files: File[] = [];
+    for (const item of Array.from(e.clipboardData.items)) {
+      if (item.kind === 'file') {
+        const f = item.getAsFile();
+        if (f) files.push(f);
+      }
+    }
+    if (files.length > 0) {
+      e.preventDefault();
+      void handleFiles(files);
+    }
+  };
+
+  const handleDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    if (e.dataTransfer.files?.length > 0) {
+      void handleFiles(e.dataTransfer.files);
+    }
+  };
+
+  const submitSend = async () => {
+    const trimmed = text.trim();
+    if ((!trimmed && uploads.length === 0) || sending || uploading || disabled) return;
+
+    setSending(true);
+    setError('');
+    if (typingStopTimerRef.current) {
+      window.clearTimeout(typingStopTimerRef.current);
+      typingStopTimerRef.current = null;
+    }
+    lastTypingSentRef.current = 0;
+
+    const currentUploads = uploads;
+    const currentReply = replyTo;
+    setText('');
+    setUploads([]);
+    onClearReply();
+    if (textareaRef.current) {
+      textareaRef.current.style.height = 'auto';
+    }
+
+    try {
+      await onSend({ body: trimmed, uploads: currentUploads, replyTo: currentReply });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to send message');
+      setText(trimmed);
+      setUploads(currentUploads);
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const startVoiceRecording = async () => {
+    if (recording) return;
+    setError('');
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const preferredMime = MediaRecorder.isTypeSupported('audio/mp4')
+        ? 'audio/mp4'
+        : MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+          ? 'audio/webm;codecs=opus'
+          : 'audio/webm';
+
+      const recorder = new MediaRecorder(stream, { mimeType: preferredMime });
+      chunksRef.current = [];
+      recorder.ondataavailable = (ev) => {
+        if (ev.data.size > 0) chunksRef.current.push(ev.data);
+      };
+      recorder.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop());
+        if (recordTimerRef.current) {
+          window.clearInterval(recordTimerRef.current);
+          recordTimerRef.current = null;
+        }
+        const blob = new Blob(chunksRef.current, { type: preferredMime });
+        if (blob.size < 256) return;
+
+        const ext = preferredMime.includes('mp4') ? 'm4a' : 'webm';
+        const file = new File([blob], `voice-note-${Date.now()}.${ext}`, {
+          type: preferredMime.split(';')[0],
+        });
+        setUploading(true);
+        try {
+          const staged = await api.uploadAttachments([file]);
+          await onSend({ body: '', uploads: staged, voiceNote: true, replyTo });
+          onClearReply();
+        } catch (err) {
+          setError(err instanceof Error ? err.message : 'Failed to send voice note');
+        } finally {
+          setUploading(false);
+        }
+      };
+
+      mediaRecorderRef.current = recorder;
+      recorder.start();
+      setRecording(true);
+      setRecordSeconds(0);
+      recordTimerRef.current = window.setInterval(() => {
+        setRecordSeconds((s) => s + 1);
+      }, 1000);
+    } catch {
+      setError('Microphone permission denied or requires HTTPS.');
+    }
+  };
+
+  const stopVoiceRecording = (cancel = false) => {
+    const rec = mediaRecorderRef.current;
+    if (!rec) return;
+    if (cancel) {
+      chunksRef.current = [];
+    }
+    rec.stop();
+    mediaRecorderRef.current = null;
+    setRecording(false);
+  };
+
+  return (
+    <div
+      onDragOver={(e) => e.preventDefault()}
+      onDrop={handleDrop}
+      className="safe-bottom border-t border-slate-800/80 bg-[#16181f] px-3 pt-2.5"
+    >
+      <div className="mx-auto max-w-3xl">
+        {/* Reply Banner */}
+        {replyTo && (
+          <div className="mb-2 flex items-center justify-between gap-2 rounded-xl border-l-2 border-blue-500 bg-[#1b1d24] px-3 py-2 text-xs">
+            <div className="min-w-0 flex-1">
+              <div className="font-medium text-blue-400">
+                Replying to {replyTo.is_outgoing ? 'yourself' : replyTo.sender_name || replyTo.sender_id}
+              </div>
+              <div className="truncate text-slate-400">
+                {replyTo.body || (replyTo.attachments?.length ? 'Attachment' : '')}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onClearReply}
+              className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        )}
+
+        {/* Staged Attachments Preview Strip */}
+        {uploads.length > 0 && (
+          <div className="mb-2 flex flex-wrap gap-2">
+            {uploads.map((up) => (
+              <div
+                key={up.id}
+                className="flex items-center gap-2 rounded-xl border border-slate-700 bg-[#1b1d24] px-2.5 py-1.5 text-xs text-slate-200"
+              >
+                <FileText className="h-3.5 w-3.5 text-blue-400" />
+                <span className="max-w-[160px] truncate">{up.filename}</span>
+                <button
+                  type="button"
+                  onClick={() => setUploads((prev) => prev.filter((x) => x.id !== up.id))}
+                  className="rounded text-slate-400 hover:text-white"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {error && <div className="mb-2 text-xs text-rose-400">{error}</div>}
+
+        {/* Input Row */}
+        <div className="relative flex items-end gap-2">
+          {showEmoji && (
+            <div className="absolute bottom-14 left-0 z-30 grid grid-cols-8 gap-1 rounded-2xl border border-slate-700 bg-[#1b1d24] p-2.5 shadow-2xl">
+              {QUICK_EMOJIS.map((em) => (
+                <button
+                  key={em}
+                  type="button"
+                  onClick={() => {
+                    handleTextChange(text + em);
+                    setShowEmoji(false);
+                    textareaRef.current?.focus();
+                  }}
+                  className="rounded-lg p-1.5 text-lg hover:bg-slate-800"
+                >
+                  {em}
+                </button>
+              ))}
+            </div>
+          )}
+
+          <input
+            ref={fileInputRef}
+            type="file"
+            multiple
+            className="hidden"
+            onChange={(e) => {
+              if (e.target.files) void handleFiles(e.target.files);
+              e.target.value = '';
+            }}
+          />
+
+          <button
+            type="button"
+            disabled={uploading || recording}
+            onClick={() => fileInputRef.current?.click()}
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-slate-400 transition hover:bg-slate-800 hover:text-white disabled:opacity-40"
+            title="Attach files"
+          >
+            <Paperclip className="h-5 w-5" />
+          </button>
+
+          <button
+            type="button"
+            disabled={recording}
+            onClick={() => setShowEmoji((v) => !v)}
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-slate-400 transition hover:bg-slate-800 hover:text-white disabled:opacity-40"
+            title="Emoji"
+          >
+            <Smile className="h-5 w-5" />
+          </button>
+
+          {recording ? (
+            <div className="flex h-10 flex-1 items-center justify-between rounded-xl border border-rose-500/40 bg-rose-500/10 px-3.5 text-sm text-rose-200">
+              <span className="flex items-center gap-2">
+                <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-rose-500" />
+                Recording voice note ({Math.floor(recordSeconds / 60)}:
+                {String(recordSeconds % 60).padStart(2, '0')})
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => stopVoiceRecording(true)}
+                  className="rounded-lg px-2 py-1 text-xs text-slate-300 hover:bg-slate-800"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => stopVoiceRecording(false)}
+                  className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-rose-500"
+                >
+                  <Square className="h-3 w-3 fill-current" />
+                  Send
+                </button>
+              </div>
+            </div>
+          ) : (
+            <textarea
+              ref={textareaRef}
+              rows={1}
+              value={text}
+              onChange={(e) => handleTextChange(e.target.value)}
+              onPaste={handlePaste}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault();
+                  void submitSend();
+                }
+              }}
+              placeholder={uploading ? 'Uploading attachment...' : 'Signal message'}
+              className="max-h-40 min-h-[40px] flex-1 resize-none rounded-xl border border-slate-700/80 bg-[#121318] px-3.5 py-2.5 text-sm text-white placeholder-slate-500 outline-none focus:border-blue-500"
+            />
+          )}
+
+          {!recording && (text.trim() || uploads.length > 0) ? (
+            <button
+              type="button"
+              disabled={sending || uploading || disabled}
+              onClick={() => void submitSend()}
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#2c6bed] text-white transition hover:bg-blue-600 disabled:opacity-40"
+              title="Send message"
+            >
+              <Send className="h-4 w-4" />
+            </button>
+          ) : !recording ? (
+            <button
+              type="button"
+              disabled={uploading || disabled}
+              onClick={() => void startVoiceRecording()}
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-slate-400 transition hover:bg-slate-800 hover:text-white disabled:opacity-40"
+              title="Record voice note"
+            >
+              <Mic className="h-5 w-5" />
+            </button>
+          ) : null}
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,546 @@
+import { useEffect, useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  Check,
+  CheckCheck,
+  Clock,
+  Download,
+  FileText,
+  Reply,
+  Smile,
+  Trash2,
+  X,
+  AlertCircle,
+} from 'lucide-react';
+import type { Attachment, Conversation, Message, TypingEvent } from '../types';
+import { api } from '../api/client';
+import { formatDateDivider, formatMessageTime } from '../store/chatState';
+import { Avatar } from './Avatar';
+
+const QUICK_REACTIONS = ['❤️', '👍', '😂', '😮', '😢', '🔥'];
+
+interface MessageThreadProps {
+  conversation: Conversation;
+  messages: Message[];
+  hasMore: boolean;
+  loadingMore: boolean;
+  typers: TypingEvent[];
+  selfId: string;
+  onBack: () => void;
+  onLoadMore: () => void;
+  onReply: (msg: Message) => void;
+  onReact: (msg: Message, emoji: string, remove: boolean) => void;
+  onDelete: (msg: Message) => void;
+}
+
+export function MessageThread({
+  conversation,
+  messages,
+  hasMore,
+  loadingMore,
+  typers,
+  selfId,
+  onBack,
+  onLoadMore,
+  onReply,
+  onReact,
+  onDelete,
+}: MessageThreadProps) {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const bottomRef = useRef<HTMLDivElement>(null);
+  const prevConvIdRef = useRef<string>('');
+  const prevLastMsgIdRef = useRef<number>(0);
+
+  const [pickerMsgId, setPickerMsgId] = useState<number | null>(null);
+  const [lightboxAtt, setLightboxAtt] = useState<Attachment | null>(null);
+  const [highlightedTs, setHighlightedTs] = useState<number | null>(null);
+
+  // Scroll to bottom when switching conversations or receiving a new latest message
+  useEffect(() => {
+    const lastId = messages.length > 0 ? messages[messages.length - 1].id : 0;
+    const convChanged = prevConvIdRef.current !== conversation.id;
+    const newLatestMsg = lastId !== prevLastMsgIdRef.current && messages.length > 0;
+
+    if (convChanged || newLatestMsg) {
+      const el = scrollRef.current;
+      const nearBottom =
+        convChanged ||
+        !el ||
+        el.scrollHeight - el.scrollTop - el.clientHeight < 220;
+      if (nearBottom) {
+        bottomRef.current?.scrollIntoView({ behavior: convChanged ? 'auto' : 'smooth' });
+      }
+    }
+    prevConvIdRef.current = conversation.id;
+    prevLastMsgIdRef.current = lastId;
+  }, [conversation.id, messages]);
+
+  const jumpToTimestamp = (ts: number) => {
+    const target = document.getElementById(`msg-ts-${ts}`);
+    if (target) {
+      target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      setHighlightedTs(ts);
+      window.setTimeout(() => setHighlightedTs(null), 1800);
+    }
+  };
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col bg-[#121318]">
+      {/* Header */}
+      <div className="safe-top flex items-center gap-3 border-b border-slate-800/80 bg-[#16181f] px-4 py-3">
+        <button
+          onClick={onBack}
+          className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white md:hidden"
+          aria-label="Back to conversations"
+        >
+          <ArrowLeft className="h-5 w-5" />
+        </button>
+        <Avatar id={conversation.id} name={conversation.title} type={conversation.type} />
+        <div className="min-w-0 flex-1">
+          <h2 className="truncate text-sm font-semibold text-white">{conversation.title}</h2>
+          <p className="truncate text-xs text-slate-400">
+            {typers.length > 0
+              ? conversation.type === 'group'
+                ? `${typers.map((t) => t.sender_name || 'Someone').join(', ')} typing...`
+                : 'typing...'
+              : conversation.type === 'group'
+                ? 'Group conversation'
+                : conversation.type === 'note_to_self'
+                  ? 'Personal encrypted notes'
+                  : conversation.peer_phone || 'Signal direct chat'}
+          </p>
+        </div>
+      </div>
+
+      {/* Messages Scroll Area */}
+      <div
+        ref={scrollRef}
+        onClick={() => setPickerMsgId(null)}
+        className="flex-1 overflow-y-auto px-4 py-4"
+      >
+        {hasMore && (
+          <div className="mb-4 flex justify-center">
+            <button
+              onClick={onLoadMore}
+              disabled={loadingMore}
+              className="rounded-full border border-slate-700 bg-[#1b1d24] px-4 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-800 disabled:opacity-50"
+            >
+              {loadingMore ? 'Loading...' : 'Load older messages'}
+            </button>
+          </div>
+        )}
+
+        {messages.length === 0 && (
+          <div className="py-16 text-center text-sm text-slate-500">
+            No messages yet. Say hello!
+          </div>
+        )}
+
+        <div className="mx-auto flex max-w-3xl flex-col gap-1.5">
+          {messages.map((msg, idx) => {
+            const prev = idx > 0 ? messages[idx - 1] : null;
+            const prevDay = prev ? new Date(prev.signal_timestamp).toDateString() : '';
+            const curDay = new Date(msg.signal_timestamp).toDateString();
+            const showDateDivider = curDay !== prevDay;
+            const showSenderName =
+              conversation.type === 'group' &&
+              !msg.is_outgoing &&
+              (!prev || prev.sender_id !== msg.sender_id || showDateDivider);
+
+            // Group reactions by emoji
+            const groupedRx = new Map<string, { count: number; mine: boolean }>();
+            for (const rx of msg.reactions ?? []) {
+              const cur = groupedRx.get(rx.emoji) ?? { count: 0, mine: false };
+              cur.count++;
+              if (rx.sender_id === selfId) cur.mine = true;
+              groupedRx.set(rx.emoji, cur);
+            }
+
+            const isHighlighted = highlightedTs === msg.signal_timestamp;
+
+            return (
+              <div key={msg.client_id || msg.id} id={`msg-ts-${msg.signal_timestamp}`}>
+                {showDateDivider && (
+                  <div className="my-4 flex justify-center">
+                    <span className="rounded-full bg-slate-800/80 px-3 py-1 text-[11px] font-medium text-slate-400">
+                      {formatDateDivider(msg.signal_timestamp)}
+                    </span>
+                  </div>
+                )}
+
+                <div
+                  className={`group flex items-end gap-2 ${
+                    msg.is_outgoing ? 'justify-end' : 'justify-start'
+                  }`}
+                >
+                  {!msg.is_outgoing && conversation.type === 'group' && (
+                    <div className="w-8 shrink-0">
+                      {showSenderName && (
+                        <Avatar
+                          id={msg.sender_id}
+                          name={msg.sender_name || msg.sender_id}
+                          size="sm"
+                        />
+                      )}
+                    </div>
+                  )}
+
+                  <div
+                    className={`relative max-w-[82%] sm:max-w-[70%] ${
+                      msg.is_outgoing ? 'items-end' : 'items-start'
+                    } flex flex-col`}
+                  >
+                    {showSenderName && (
+                      <span className="mb-1 ml-1 text-[11px] font-medium text-slate-400">
+                        {msg.sender_name || msg.sender_id}
+                      </span>
+                    )}
+
+                    <div className="relative flex items-center gap-1.5">
+                      {/* Hover Actions (left side for outgoing) */}
+                      {msg.is_outgoing && !msg.is_deleted && msg.id > 0 && (
+                        <MessageActions
+                          isOutgoing
+                          onReply={() => onReply(msg)}
+                          onTogglePicker={(e) => {
+                            e.stopPropagation();
+                            setPickerMsgId(pickerMsgId === msg.id ? null : msg.id);
+                          }}
+                          onDelete={() => onDelete(msg)}
+                        />
+                      )}
+
+                      {/* Bubble */}
+                      <div
+                        className={`rounded-2xl px-3.5 py-2 text-sm shadow-xs transition-all ${
+                          msg.is_deleted
+                            ? 'border border-slate-700/70 bg-slate-900/50 text-slate-500 italic'
+                            : msg.is_outgoing
+                              ? 'bg-[#2c6bed] text-white'
+                              : 'bg-[#232630] text-slate-100'
+                        } ${isHighlighted ? 'ring-2 ring-amber-400' : ''}`}
+                      >
+                        {/* Reply Quote Block */}
+                        {!msg.is_deleted && msg.quote_timestamp && (
+                          <button
+                            type="button"
+                            onClick={() => jumpToTimestamp(msg.quote_timestamp!)}
+                            className={`mb-2 block w-full rounded-lg border-l-2 px-2.5 py-1.5 text-left text-xs ${
+                              msg.is_outgoing
+                                ? 'border-white/70 bg-black/20 text-blue-100'
+                                : 'border-blue-400 bg-black/25 text-slate-300'
+                            }`}
+                          >
+                            <div className="truncate font-semibold opacity-90">
+                              {msg.quote_author_id === selfId ? 'You' : msg.quote_author_id || 'Reply'}
+                            </div>
+                            <div className="line-clamp-2 opacity-80">
+                              {msg.quote_body || 'Original message'}
+                            </div>
+                          </button>
+                        )}
+
+                        {/* Attachments */}
+                        {!msg.is_deleted && msg.attachments && msg.attachments.length > 0 && (
+                          <div className="mb-1.5 space-y-2">
+                            {msg.attachments.map((att) => (
+                              <AttachmentView
+                                key={att.id}
+                                attachment={att}
+                                isOutgoing={msg.is_outgoing}
+                                onPreview={() => setLightboxAtt(att)}
+                              />
+                            ))}
+                          </div>
+                        )}
+
+                        {/* Message Body */}
+                        {msg.is_deleted ? (
+                          <span>This message was deleted</span>
+                        ) : (
+                          msg.body && (
+                            <p className="break-words whitespace-pre-wrap leading-relaxed">
+                              {msg.body}
+                            </p>
+                          )
+                        )}
+
+                        {/* Footer: Timestamp & Delivery Status */}
+                        <div
+                          className={`mt-1 flex items-center justify-end gap-1 text-[10px] ${
+                            msg.is_outgoing && !msg.is_deleted
+                              ? 'text-blue-100/80'
+                              : 'text-slate-400'
+                          }`}
+                        >
+                          <span>{formatMessageTime(msg.signal_timestamp)}</span>
+                          {msg.is_outgoing && !msg.is_deleted && (
+                            <ReceiptIcon status={msg.delivery_status} />
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Hover Actions (right side for incoming) */}
+                      {!msg.is_outgoing && !msg.is_deleted && msg.id > 0 && (
+                        <MessageActions
+                          isOutgoing={false}
+                          onReply={() => onReply(msg)}
+                          onTogglePicker={(e) => {
+                            e.stopPropagation();
+                            setPickerMsgId(pickerMsgId === msg.id ? null : msg.id);
+                          }}
+                        />
+                      )}
+
+                      {/* Quick Emoji Picker Popover */}
+                      {pickerMsgId === msg.id && (
+                        <div
+                          onClick={(e) => e.stopPropagation()}
+                          className={`absolute -top-11 z-20 flex items-center gap-1 rounded-full border border-slate-700 bg-[#1b1d24] px-2 py-1 shadow-xl ${
+                            msg.is_outgoing ? 'right-0' : 'left-0'
+                          }`}
+                        >
+                          {QUICK_REACTIONS.map((emoji) => {
+                            const mine = groupedRx.get(emoji)?.mine ?? false;
+                            return (
+                              <button
+                                key={emoji}
+                                onClick={() => {
+                                  onReact(msg, emoji, mine);
+                                  setPickerMsgId(null);
+                                }}
+                                className={`rounded-full p-1 text-base transition hover:scale-125 ${
+                                  mine ? 'bg-blue-500/30' : ''
+                                }`}
+                              >
+                                {emoji}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Reaction Chips */}
+                    {groupedRx.size > 0 && (
+                      <div className="mt-1 flex flex-wrap gap-1 px-1">
+                        {Array.from(groupedRx.entries()).map(([emoji, info]) => (
+                          <button
+                            key={emoji}
+                            onClick={() => onReact(msg, emoji, info.mine)}
+                            className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs transition ${
+                              info.mine
+                                ? 'border-blue-500/60 bg-blue-500/20 text-blue-200'
+                                : 'border-slate-700 bg-[#1b1d24] text-slate-200 hover:border-slate-600'
+                            }`}
+                          >
+                            <span>{emoji}</span>
+                            {info.count > 1 && <span className="text-[10px]">{info.count}</span>}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+
+          {/* Live Typing Indicator Bubble */}
+          {typers.length > 0 && (
+            <div className="mt-1 flex items-center gap-2">
+              <div className="flex items-center gap-1 rounded-2xl bg-[#232630] px-3.5 py-2.5">
+                <span className="h-2 w-2 animate-bounce rounded-full bg-slate-400 [animation-delay:-0.2s]" />
+                <span className="h-2 w-2 animate-bounce rounded-full bg-slate-400 [animation-delay:-0.1s]" />
+                <span className="h-2 w-2 animate-bounce rounded-full bg-slate-400" />
+              </div>
+            </div>
+          )}
+
+          <div ref={bottomRef} />
+        </div>
+      </div>
+
+      {/* Media Lightbox */}
+      {lightboxAtt && (
+        <div
+          onClick={() => setLightboxAtt(null)}
+          className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/90 p-4 backdrop-blur-sm"
+        >
+          <div className="absolute top-4 right-4 flex items-center gap-2">
+            <a
+              href={api.attachmentUrl(lightboxAtt.id, true)}
+              download={lightboxAtt.filename}
+              onClick={(e) => e.stopPropagation()}
+              className="rounded-full bg-slate-800/90 p-2.5 text-white hover:bg-slate-700"
+              title="Download"
+            >
+              <Download className="h-5 w-5" />
+            </a>
+            <button
+              onClick={() => setLightboxAtt(null)}
+              className="rounded-full bg-slate-800/90 p-2.5 text-white hover:bg-slate-700"
+              title="Close"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
+
+          {lightboxAtt.content_type.startsWith('video/') ? (
+            <video
+              src={api.attachmentUrl(lightboxAtt.id)}
+              controls
+              autoPlay
+              onClick={(e) => e.stopPropagation()}
+              className="max-h-[85vh] max-w-[92vw] rounded-xl"
+            />
+          ) : (
+            <img
+              src={api.attachmentUrl(lightboxAtt.id)}
+              alt={lightboxAtt.filename}
+              onClick={(e) => e.stopPropagation()}
+              className="max-h-[85vh] max-w-[92vw] rounded-xl object-contain"
+            />
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function MessageActions({
+  isOutgoing,
+  onReply,
+  onTogglePicker,
+  onDelete,
+}: {
+  isOutgoing: boolean;
+  onReply: () => void;
+  onTogglePicker: (e: React.MouseEvent) => void;
+  onDelete?: () => void;
+}) {
+  return (
+    <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+      <button
+        type="button"
+        onClick={onTogglePicker}
+        className="rounded-lg p-1 text-slate-500 hover:bg-slate-800 hover:text-slate-200"
+        title="React"
+      >
+        <Smile className="h-3.5 w-3.5" />
+      </button>
+      <button
+        type="button"
+        onClick={onReply}
+        className="rounded-lg p-1 text-slate-500 hover:bg-slate-800 hover:text-slate-200"
+        title="Reply"
+      >
+        <Reply className="h-3.5 w-3.5" />
+      </button>
+      {isOutgoing && onDelete && (
+        <button
+          type="button"
+          onClick={onDelete}
+          className="rounded-lg p-1 text-slate-500 hover:bg-slate-800 hover:text-rose-400"
+          title="Delete for everyone"
+        >
+          <Trash2 className="h-3.5 w-3.5" />
+        </button>
+      )}
+    </div>
+  );
+}
+
+function ReceiptIcon({ status }: { status: Message['delivery_status'] }) {
+  switch (status) {
+    case 'sending':
+      return <Clock className="h-3 w-3 opacity-70" />;
+    case 'failed':
+      return <AlertCircle className="h-3 w-3 text-rose-300" />;
+    case 'sent':
+      return <Check className="h-3 w-3 opacity-80" />;
+    case 'delivered':
+      return <CheckCheck className="h-3 w-3 opacity-80" />;
+    case 'read':
+    case 'viewed':
+      return <CheckCheck className="h-3 w-3 text-cyan-200" />;
+    default:
+      return null;
+  }
+}
+
+function AttachmentView({
+  attachment,
+  isOutgoing,
+  onPreview,
+}: {
+  attachment: Attachment;
+  isOutgoing: boolean;
+  onPreview: () => void;
+}) {
+  const url = api.attachmentUrl(attachment.id);
+  const ct = attachment.content_type.toLowerCase();
+
+  if (ct.startsWith('image/')) {
+    return (
+      <button type="button" onClick={onPreview} className="block overflow-hidden rounded-xl">
+        <img
+          src={url}
+          alt={attachment.filename || 'Image'}
+          loading="lazy"
+          className="max-h-72 w-auto max-w-full rounded-xl object-cover"
+        />
+      </button>
+    );
+  }
+
+  if (ct.startsWith('video/')) {
+    return (
+      <div className="overflow-hidden rounded-xl bg-black/40">
+        <video
+          src={url}
+          controls
+          preload="metadata"
+          className="max-h-72 max-w-full rounded-xl"
+        />
+      </div>
+    );
+  }
+
+  if (ct.startsWith('audio/') || attachment.voice_note) {
+    return (
+      <div className="min-w-[220px] rounded-xl bg-black/20 p-2">
+        {attachment.voice_note && (
+          <div className="mb-1 text-[10px] font-medium uppercase tracking-wider opacity-75">
+            Voice Note
+          </div>
+        )}
+        <audio src={url} controls preload="metadata" className="h-9 w-full" />
+      </div>
+    );
+  }
+
+  return (
+    <a
+      href={api.attachmentUrl(attachment.id, true)}
+      download={attachment.filename}
+      className={`flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs transition ${
+        isOutgoing ? 'bg-black/20 hover:bg-black/30' : 'bg-black/25 hover:bg-black/40'
+      }`}
+    >
+      <FileText className="h-5 w-5 shrink-0 opacity-80" />
+      <div className="min-w-0 flex-1">
+        <div className="truncate font-medium">{attachment.filename || 'Download file'}</div>
+        <div className="text-[10px] opacity-70">{formatBytes(attachment.size)}</div>
+      </div>
+      <Download className="h-4 w-4 shrink-0 opacity-80" />
+    </a>
+  );
+}
+
+function formatBytes(bytes: number): string {
+  if (!bytes) return '';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}

@@ -1,0 +1,15 @@
+# Example Cloudflare Tunnel configuration for SignalRelay
+# 1. Authenticate: cloudflared tunnel login
+# 2. Create tunnel: cloudflared tunnel create signal-relay
+# 3. Route DNS:     cloudflared tunnel route dns signal-relay signal.example.com
+# 4. Run tunnel:    cloudflared tunnel --config ~/.cloudflared/signal-relay.yml run
+
+tunnel: REPLACE_WITH_TUNNEL_UUID
+credentials-file: /Users/REPLACE_WITH_USERNAME/.cloudflared/REPLACE_WITH_TUNNEL_UUID.json
+
+ingress:
+  - hostname: signal.example.com
+    service: http://127.0.0.1:8443
+    originRequest:
+      noTLSVerify: false
+  - service: http_status:404

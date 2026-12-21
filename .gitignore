@@ -1,0 +1,24 @@
+# Binaries
+/bin/
+/signal-relay
+*.exe
+*.test
+*.out
+
+# Frontend build output & dependencies
+web/node_modules/
+web/dist/
+web/package-lock.json
+internal/api/webdist/*
+!internal/api/webdist/.gitkeep
+
+# Local data / dev configs
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sock
+config.local.yaml
+.DS_Store
+.env
+.env.local
