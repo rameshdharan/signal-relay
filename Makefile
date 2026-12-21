@@ -1,10 +1,18 @@
-.PHONY: all build build-web build-go build-darwin-arm64 build-linux-amd64 build-linux-arm64 build-windows-amd64 build-all test test-go test-web dev clean
-
-BIN_DIR := bin
-BINARY := $(BIN_DIR)/signal-relay
+BIN_DIR       := bin
+BINARY        := $(BIN_DIR)/signal-relay
 WEBDIST_EMBED := internal/api/webdist
+PKG           := ./cmd/signal-relay
+GO_BUILD      := CGO_ENABLED=0 go build -trimpath
+
+PLATFORMS        := darwin-arm64 linux-amd64 linux-arm64 windows-amd64
+PLATFORM_TARGETS := $(addprefix build-,$(PLATFORMS))
+
+.PHONY: all build build-web build-go build-all $(PLATFORM_TARGETS) test test-go test-web dev clean
 
 all: build
+
+$(BIN_DIR):
+	mkdir -p $@
 
 build-web:
 	cd web && ./node_modules/.bin/vite build
@@ -12,34 +20,18 @@ build-web:
 	touch $(WEBDIST_EMBED)/.gitkeep
 	cp -R web/dist/. $(WEBDIST_EMBED)/
 
-build-go:
-	mkdir -p $(BIN_DIR)
-	CGO_ENABLED=0 go build -trimpath -o $(BINARY) ./cmd/signal-relay
+build-go: | $(BIN_DIR)
+	$(GO_BUILD) -o $(BINARY) $(PKG)
 
 build: build-web build-go
 
-build-darwin-arm64: build-web
-	mkdir -p $(BIN_DIR)
-	CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -o $(BIN_DIR)/signal-relay-darwin-arm64 ./cmd/signal-relay
+$(PLATFORM_TARGETS): build-%: build-web | $(BIN_DIR)
+	$(eval TARGET_OS := $(word 1,$(subst -, ,$*)))
+	$(eval TARGET_ARCH := $(word 2,$(subst -, ,$*)))
+	$(eval EXT := $(if $(filter windows,$(TARGET_OS)),.exe,))
+	GOOS=$(TARGET_OS) GOARCH=$(TARGET_ARCH) $(GO_BUILD) -o $(BINARY)-$(TARGET_OS)-$(TARGET_ARCH)$(EXT) $(PKG)
 
-build-linux-amd64: build-web
-	mkdir -p $(BIN_DIR)
-	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o $(BIN_DIR)/signal-relay-linux-amd64 ./cmd/signal-relay
-
-build-linux-arm64: build-web
-	mkdir -p $(BIN_DIR)
-	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o $(BIN_DIR)/signal-relay-linux-arm64 ./cmd/signal-relay
-
-build-windows-amd64: build-web
-	mkdir -p $(BIN_DIR)
-	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -o $(BIN_DIR)/signal-relay-windows-amd64.exe ./cmd/signal-relay
-
-build-all: build-web
-	mkdir -p $(BIN_DIR)
-	CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -o $(BIN_DIR)/signal-relay-darwin-arm64 ./cmd/signal-relay
-	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o $(BIN_DIR)/signal-relay-linux-amd64 ./cmd/signal-relay
-	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o $(BIN_DIR)/signal-relay-linux-arm64 ./cmd/signal-relay
-	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -o $(BIN_DIR)/signal-relay-windows-amd64.exe ./cmd/signal-relay
+build-all: $(PLATFORM_TARGETS)
 
 test-go:
 	go test -race ./...
@@ -50,7 +42,7 @@ test-web:
 test: test-go test-web
 
 dev:
-	@echo "Start backend in one terminal: go run ./cmd/signal-relay serve --dev-insecure-cookie --debug"
+	@echo "Start backend in one terminal: go run $(PKG) serve --dev-insecure-cookie --debug"
 	@echo "Start Vite dev server in another: cd web && npm run dev"
 
 clean:
