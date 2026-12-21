@@ -147,13 +147,20 @@ export function Composer({
     setActiveMention(findActiveMentionQuery(val, caret, labels));
   };
 
+  const resizeTextarea = (el: HTMLTextAreaElement | null) => {
+    if (!el) return;
+    el.style.height = 'auto';
+    // scrollHeight excludes top+bottom borders (2px); include them so a 1-line textarea never overflows by 2px
+    const contentHeight = el.scrollHeight + 2;
+    const maxHeight = 160;
+    el.style.height = `${Math.min(contentHeight, maxHeight)}px`;
+    el.style.overflowY = contentHeight > maxHeight ? 'auto' : 'hidden';
+  };
+
   const handleTextChange = (val: string, caret?: number | null) => {
     setText(val);
     const el = textareaRef.current;
-    if (el) {
-      el.style.height = 'auto';
-      el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
-    }
+    resizeTextarea(el);
 
     syncMentionQuery(val, caret !== undefined ? caret : el?.selectionStart ?? val.length);
 
@@ -194,8 +201,7 @@ export function Composer({
       if (el) {
         el.focus();
         el.setSelectionRange(nextCaret, nextCaret);
-        el.style.height = 'auto';
-        el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+        resizeTextarea(el);
       }
     });
   };
@@ -263,6 +269,7 @@ export function Composer({
     onClearReply();
     if (textareaRef.current) {
       textareaRef.current.style.height = 'auto';
+      textareaRef.current.style.overflowY = 'hidden';
     }
 
     try {
@@ -632,7 +639,7 @@ export function Composer({
                 }
               }}
               placeholder={uploading ? 'Uploading attachment...' : 'Signal message'}
-              className="max-h-40 min-h-[40px] flex-1 resize-none rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder-slate-400 outline-none focus:border-blue-500 dark:border-slate-700/80 dark:bg-[#121318] dark:text-white dark:placeholder-slate-500"
+              className="max-h-40 min-h-[42px] flex-1 resize-none overflow-y-hidden rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm leading-5 text-slate-900 placeholder-slate-400 outline-none focus:border-blue-500 dark:border-slate-700/80 dark:bg-[#121318] dark:text-white dark:placeholder-slate-500"
             />
           )}
 
