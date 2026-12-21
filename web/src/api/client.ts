@@ -95,6 +95,11 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
+  listConversationMembers: (conversationId: string) =>
+    request<{ members: Contact[] }>(
+      `/api/v1/conversations/${encodeURIComponent(conversationId)}/members`,
+    ),
+
   listMessages: (conversationId: string, beforeTs = 0, limit = 50) => {
     const params = new URLSearchParams({ limit: String(limit) });
     if (beforeTs > 0) params.set('before_ts', String(beforeTs));
@@ -113,6 +118,7 @@ export const api = {
       quote_body?: string;
       voice_note?: boolean;
       client_id?: string;
+      mentions?: Array<{ start: number; length: number; recipient: string }>;
     },
   ) =>
     request<Message>(`/api/v1/conversations/${encodeURIComponent(conversationId)}/messages`, {

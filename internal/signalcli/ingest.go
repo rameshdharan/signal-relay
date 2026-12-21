@@ -9,9 +9,11 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf16"
 
 	"github.com/google/uuid"
 	"github.com/signal-relay/signal-relay/internal/store"
@@ -357,6 +359,7 @@ func (in *Ingestor) HandleReceive(ctx context.Context, notif ReceiveNotification
 					Quote:            sm.Quote,
 					Reaction:         sm.Reaction,
 					RemoteDelete:     sm.RemoteDelete,
+					Mentions:         sm.Mentions,
 				}
 				destPhone := sm.DestinationNumber
 				if destPhone == "" && strings.HasPrefix(sm.Destination, "+") {
@@ -533,12 +536,17 @@ func (in *Ingestor) handleDataMessage(
 		}
 	}
 
+	bodyText := dm.Message
+	if len(dm.Mentions) > 0 && bodyText != "" {
+		bodyText = in.resolveIncomingMentions(ctx, bodyText, dm.Mentions)
+	}
+
 	msgModel := store.Message{
 		ConversationID:   convID,
 		SignalTimestamp:  ts,
 		SenderID:         senderID,
 		IsOutgoing:       isOutgoing,
-		Body:             dm.Message,
+		Body:             bodyText,
 		DeliveryStatus:   "sent",
 		ExpiresInSeconds: dm.ExpiresInSeconds,
 		CreatedAt:        ts,
@@ -667,6 +675,44 @@ func firstNonEmpty(vals ...string) string {
 		}
 	}
 	return ""
+}
+
+// resolveIncomingMentions replaces Signal's U+FFFC mention placeholders (indexed in UTF-16 code units)
+// with readable "@DisplayName" text, applying replacements from end to start to preserve offsets.
+func (in *Ingestor) resolveIncomingMentions(ctx context.Context, body string, mentions []MentionIn) string {
+	units := utf16.Encode([]rune(body))
+	sorted := make([]MentionIn, len(mentions))
+	copy(sorted, mentions)
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Start > sorted[j].Start })
+
+	for _, m := range sorted {
+		if m.Start < 0 || m.Length <= 0 || m.Start+m.Length > len(units) {
+			continue
+		}
+		display := ""
+		for _, id := range []string{m.UUID, m.Number, m.Name} {
+			if id == "" {
+				continue
+			}
+			if c, err := in.store.GetContact(ctx, id); err == nil {
+				display = c.DisplayName()
+				break
+			}
+		}
+		if display == "" {
+			display = firstNonEmpty(m.Number, m.Name, m.UUID)
+		}
+		if display == "" {
+			continue
+		}
+		repl := utf16.Encode([]rune("@" + display))
+		next := make([]uint16, 0, len(units)-m.Length+len(repl))
+		next = append(next, units[:m.Start]...)
+		next = append(next, repl...)
+		next = append(next, units[m.Start+m.Length:]...)
+		units = next
+	}
+	return string(utf16.Decode(units))
 }
 
 // Helper for debugging / logging raw JSON when needed

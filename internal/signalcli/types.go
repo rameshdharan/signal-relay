@@ -122,6 +122,7 @@ type SendParams struct {
 	QuoteAuthor    string   `json:"quoteAuthor,omitempty"`
 	QuoteMessage   string   `json:"quoteMessage,omitempty"`
 	VoiceNote      bool     `json:"voiceNote,omitempty"`
+	Mentions       []string `json:"mention,omitempty"` // format: "start:length:recipient" (UTF-16 code units)
 }
 
 type SendResult struct {
@@ -190,6 +191,15 @@ type DataMessage struct {
 	Quote            *QuoteIn       `json:"quote,omitempty"`
 	Reaction         *ReactionIn    `json:"reaction,omitempty"`
 	RemoteDelete     *RemoteDelete  `json:"remoteDelete,omitempty"`
+	Mentions         []MentionIn    `json:"mentions,omitempty"`
+}
+
+type MentionIn struct {
+	Name   string `json:"name"`
+	Number string `json:"number"`
+	UUID   string `json:"uuid"`
+	Start  int    `json:"start"`
+	Length int    `json:"length"`
 }
 
 type GroupInfo struct {
@@ -251,6 +261,7 @@ type SentMessage struct {
 	Reaction          *ReactionIn    `json:"reaction,omitempty"`
 	RemoteDelete      *RemoteDelete  `json:"remoteDelete,omitempty"`
 	EditMessage       *EditMessage   `json:"editMessage,omitempty"`
+	Mentions          []MentionIn    `json:"mentions,omitempty"`
 }
 
 type ReadMessage struct {

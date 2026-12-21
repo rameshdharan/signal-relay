@@ -46,6 +46,7 @@ export function App() {
     hasMoreByConv: {},
   });
   const [contacts, setContacts] = useState<Contact[]>([]);
+  const [groupMembersByConv, setGroupMembersByConv] = useState<Record<string, Contact[]>>({});
   const [selectedConvId, setSelectedConvId] = useState<string | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
   const [replyTo, setReplyTo] = useState<Message | null>(null);
@@ -243,6 +244,16 @@ export function App() {
         void saveCachedMessages(selectedConvId, res.messages);
 
         const conv = chatState.conversations.find((c) => c.id === selectedConvId);
+        if (conv && conv.type === 'group') {
+          api
+            .listConversationMembers(selectedConvId)
+            .then((mRes) => {
+              if (!cancelled && mRes.members.length > 0) {
+                setGroupMembersByConv((prev) => ({ ...prev, [selectedConvId]: mRes.members }));
+              }
+            })
+            .catch(() => {});
+        }
         if (conv && conv.unread_count > 0) {
           void api.markRead(selectedConvId).catch(() => {});
         }
@@ -301,11 +312,13 @@ export function App() {
     uploads,
     voiceNote,
     replyTo: replyMsg,
+    mentions,
   }: {
     body: string;
     uploads: StagedUpload[];
     voiceNote?: boolean;
     replyTo: Message | null;
+    mentions?: Array<{ start: number; length: number; recipient: string }>;
   }) => {
     if (!selectedConvId) return;
     const clientId = `c-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -348,6 +361,7 @@ export function App() {
         quote_body: replyMsg?.body,
         voice_note: voiceNote,
         client_id: clientId,
+        mentions,
       });
       setChatState((prev) => {
         const nextMsgs = reconcileMessage(prev.messagesByConv[selectedConvId] ?? [], persisted);
@@ -523,6 +537,11 @@ export function App() {
             />
             <Composer
               conversationId={selectedConv.id}
+              mentionContacts={
+                selectedConv.type === 'group' && groupMembersByConv[selectedConv.id]?.length
+                  ? groupMembersByConv[selectedConv.id]
+                  : contacts
+              }
               replyTo={replyTo}
               disabled={!setupStatus.daemon_connected}
               onClearReply={() => setReplyTo(null)}

@@ -76,6 +76,7 @@ func (s *Server) registerRoutes() {
 	// Conversations & Messages
 	s.mux.HandleFunc("GET /api/v1/conversations", s.requireAuth(s.handleListConversations))
 	s.mux.HandleFunc("POST /api/v1/conversations", s.requireOrigin(s.requireAuth(s.handleCreateConversation)))
+	s.mux.HandleFunc("GET /api/v1/conversations/{id}/members", s.requireAuth(s.handleListConversationMembers))
 	s.mux.HandleFunc("GET /api/v1/conversations/{id}/messages", s.requireAuth(s.handleListMessages))
 	s.mux.HandleFunc("POST /api/v1/conversations/{id}/messages", s.requireOrigin(s.requireAuth(s.handleSendMessage)))
 	s.mux.HandleFunc("POST /api/v1/conversations/{id}/read", s.requireOrigin(s.requireAuth(s.handleMarkRead)))
@@ -389,6 +390,20 @@ func (s *Server) handleCreateConversation(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusOK, conv)
 }
 
+func (s *Server) handleListConversationMembers(w http.ResponseWriter, r *http.Request) {
+	convID := r.PathValue("id")
+	if convID == "" {
+		writeError(w, http.StatusBadRequest, "missing conversation id")
+		return
+	}
+	members, err := s.deps.Store.ListGroupMembers(r.Context(), convID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"members": members})
+}
+
 func (s *Server) handleListMessages(w http.ResponseWriter, r *http.Request) {
 	convID := r.PathValue("id")
 	if convID == "" {
@@ -436,14 +451,20 @@ func (s *Server) handleSendMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	type mentionReq struct {
+		Start     int    `json:"start"`
+		Length    int    `json:"length"`
+		Recipient string `json:"recipient"`
+	}
 	var body struct {
-		Body           string   `json:"body"`
-		AttachmentIDs  []string `json:"attachment_ids"`
-		QuoteTimestamp int64    `json:"quote_timestamp"`
-		QuoteAuthorID  string   `json:"quote_author_id"`
-		QuoteBody      string   `json:"quote_body"`
-		VoiceNote      bool     `json:"voice_note"`
-		ClientID       string   `json:"client_id"`
+		Body           string       `json:"body"`
+		AttachmentIDs  []string     `json:"attachment_ids"`
+		QuoteTimestamp int64        `json:"quote_timestamp"`
+		QuoteAuthorID  string       `json:"quote_author_id"`
+		QuoteBody      string       `json:"quote_body"`
+		VoiceNote      bool         `json:"voice_note"`
+		ClientID       string       `json:"client_id"`
+		Mentions       []mentionReq `json:"mentions"`
 	}
 	if err := decodeJSON(r, &body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
@@ -493,6 +514,25 @@ func (s *Server) handleSendMessage(w http.ResponseWriter, r *http.Request) {
 		sendParams.Recipients = []string{target}
 	}
 
+	if conv.Type == "group" && len(body.Mentions) > 0 {
+		mentions := make([]string, 0, len(body.Mentions))
+		for _, m := range body.Mentions {
+			if m.Start < 0 || m.Length <= 0 || strings.TrimSpace(m.Recipient) == "" {
+				continue
+			}
+			recipient := strings.TrimSpace(m.Recipient)
+			if c, err := s.deps.Store.GetContact(r.Context(), recipient); err == nil {
+				if c.PhoneNumber != "" {
+					recipient = c.PhoneNumber
+				} else if c.UUID != "" {
+					recipient = c.UUID
+				}
+			}
+			mentions = append(mentions, fmt.Sprintf("%d:%d:%s", m.Start, m.Length, recipient))
+		}
+		sendParams.Mentions = mentions
+	}
+
 	if body.QuoteTimestamp > 0 {
 		sendParams.QuoteTimestamp = body.QuoteTimestamp
 		sendParams.QuoteMessage = body.QuoteBody
@@ -531,6 +571,25 @@ func (s *Server) handleSendMessage(w http.ResponseWriter, r *http.Request) {
 		ClientID:        body.ClientID,
 		CreatedAt:       ts,
 	}
+	if conv.Type == "group" && len(body.Mentions) > 0 {
+		mentions := make([]string, 0, len(body.Mentions))
+		for _, m := range body.Mentions {
+			if m.Start < 0 || m.Length <= 0 || strings.TrimSpace(m.Recipient) == "" {
+				continue
+			}
+			recipient := strings.TrimSpace(m.Recipient)
+			if c, err := s.deps.Store.GetContact(r.Context(), recipient); err == nil {
+				if c.PhoneNumber != "" {
+					recipient = c.PhoneNumber
+				} else if c.UUID != "" {
+					recipient = c.UUID
+				}
+			}
+			mentions = append(mentions, fmt.Sprintf("%d:%d:%s", m.Start, m.Length, recipient))
+		}
+		sendParams.Mentions = mentions
+	}
+
 	if body.QuoteTimestamp > 0 {
 		qts := body.QuoteTimestamp
 		msg.QuoteTimestamp = &qts

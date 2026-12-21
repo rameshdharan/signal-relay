@@ -425,6 +425,9 @@ func (c *Client) Send(ctx context.Context, p SendParams) (SendResult, error) {
 	if p.VoiceNote {
 		params["voiceNote"] = true
 	}
+	if len(p.Mentions) > 0 {
+		params["mention"] = p.Mentions
+	}
 
 	var res SendResult
 	if err := c.call(ctx, "send", params, &res); err != nil {

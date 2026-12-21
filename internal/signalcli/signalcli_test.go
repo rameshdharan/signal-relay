@@ -407,4 +407,28 @@ func TestIngestorEnvelopes(t *testing.T) {
 	if !deletedMsg.IsDeleted || deletedMsg.Body != "" {
 		t.Fatalf("expected deleted message, got %+v", deletedMsg)
 	}
+
+	// 7. Incoming mention placeholder (U+FFFC) after surrogate-pair emoji resolves using UTF-16 offsets
+	err = ing.HandleReceive(ctx, ReceiveNotification{
+		Account: "+15550001111",
+		Envelope: Envelope{
+			SourceUUID: "uuid-alice",
+			Timestamp:  14000,
+			DataMessage: &DataMessage{
+				Timestamp: 14000,
+				GroupInfo: &GroupInfo{GroupID: "grp-base64-id", GroupName: "Family"},
+				Message:   "👋 \uFFFC check this!",
+				Mentions: []MentionIn{
+					{UUID: "uuid-alice", Start: 3, Length: 1},
+				},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("incoming mention: %v", err)
+	}
+	mentionMsg, err := st.GetMessageByTimestamp(ctx, "grp-base64-id", 14000)
+	if err != nil || mentionMsg.Body != "👋 @Alice check this!" {
+		t.Fatalf("expected resolved mention body, got %q (err=%v)", mentionMsg.Body, err)
+	}
 }

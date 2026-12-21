@@ -1,7 +1,17 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Mic, Paperclip, Send, Smile, Square, X, FileText } from 'lucide-react';
-import type { Message, StagedUpload } from '../types';
+import type { Contact, Message, StagedUpload } from '../types';
 import { api } from '../api/client';
+import {
+  buildOutboundMentions,
+  contactDisplayName,
+  filterMentionCandidates,
+  findActiveMentionQuery,
+  type ActiveMentionQuery,
+  type OutboundMention,
+  type SelectedMention,
+} from '../store/mentions';
+import { Avatar } from './Avatar';
 
 const QUICK_EMOJIS = [
   '😀', '😂', '🥰', '😎', '🤔', '😭', '🙏', '🔥',
@@ -10,6 +20,7 @@ const QUICK_EMOJIS = [
 
 interface ComposerProps {
   conversationId: string;
+  mentionContacts: Contact[];
   replyTo: Message | null;
   disabled?: boolean;
   onClearReply: () => void;
@@ -18,11 +29,13 @@ interface ComposerProps {
     uploads: StagedUpload[];
     voiceNote?: boolean;
     replyTo: Message | null;
+    mentions?: OutboundMention[];
   }) => Promise<void>;
 }
 
 export function Composer({
   conversationId,
+  mentionContacts,
   replyTo,
   disabled,
   onClearReply,
@@ -34,6 +47,11 @@ export function Composer({
   const [sending, setSending] = useState(false);
   const [showEmoji, setShowEmoji] = useState(false);
   const [error, setError] = useState('');
+
+  // @-mention autocomplete state
+  const [activeMention, setActiveMention] = useState<ActiveMentionQuery | null>(null);
+  const [mentionIdx, setMentionIdx] = useState(0);
+  const [selectedMentions, setSelectedMentions] = useState<SelectedMention[]>([]);
 
   // Voice note recording state
   const [recording, setRecording] = useState(false);
@@ -47,9 +65,21 @@ export function Composer({
   const lastTypingSentRef = useRef<number>(0);
   const typingStopTimerRef = useRef<number | null>(null);
 
-  // Reset typing timers when switching conversations
+  const mentionCandidates = useMemo(() => {
+    if (!activeMention) return [];
+    return filterMentionCandidates(mentionContacts, activeMention.query, 6);
+  }, [activeMention, mentionContacts]);
+
+  // Keep highlight index in bounds when candidate list changes
+  useEffect(() => {
+    setMentionIdx(0);
+  }, [activeMention?.query, mentionCandidates.length]);
+
+  // Reset transient state when switching conversations
   useEffect(() => {
     setError('');
+    setActiveMention(null);
+    setSelectedMentions([]);
     return () => {
       if (typingStopTimerRef.current) {
         window.clearTimeout(typingStopTimerRef.current);
@@ -61,13 +91,24 @@ export function Composer({
     void api.sendTyping(conversationId, action).catch(() => {});
   };
 
-  const handleTextChange = (val: string) => {
+  const syncMentionQuery = (val: string, caret: number | null) => {
+    if (caret === null) {
+      setActiveMention(null);
+      return;
+    }
+    const labels = selectedMentions.map((m) => m.label);
+    setActiveMention(findActiveMentionQuery(val, caret, labels));
+  };
+
+  const handleTextChange = (val: string, caret?: number | null) => {
     setText(val);
     const el = textareaRef.current;
     if (el) {
       el.style.height = 'auto';
       el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
     }
+
+    syncMentionQuery(val, caret !== undefined ? caret : el?.selectionStart ?? val.length);
 
     const now = Date.now();
     if (val.trim().length > 0) {
@@ -83,6 +124,33 @@ export function Composer({
         lastTypingSentRef.current = 0;
       }, 5000);
     }
+  };
+
+  const selectMention = (contact: Contact) => {
+    if (!activeMention) return;
+    const displayName = contactDisplayName(contact);
+    const label = `@${displayName}`;
+    const insertion = `${label} `;
+
+    const before = text.slice(0, activeMention.start);
+    const after = text.slice(activeMention.end);
+    const nextText = before + insertion + after;
+    const nextCaret = before.length + insertion.length;
+
+    const recipient = contact.phone_number || contact.uuid || contact.id;
+    setSelectedMentions((prev) => [...prev, { contactId: contact.id, recipient, label }]);
+    setActiveMention(null);
+    setText(nextText);
+
+    requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(nextCaret, nextCaret);
+        el.style.height = 'auto';
+        el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+      }
+    });
   };
 
   const handleFiles = async (fileList: FileList | File[]) => {
@@ -127,6 +195,7 @@ export function Composer({
 
     setSending(true);
     setError('');
+    setActiveMention(null);
     if (typingStopTimerRef.current) {
       window.clearTimeout(typingStopTimerRef.current);
       typingStopTimerRef.current = null;
@@ -135,19 +204,29 @@ export function Composer({
 
     const currentUploads = uploads;
     const currentReply = replyTo;
+    const currentMentions = selectedMentions;
+    const outboundMentions = buildOutboundMentions(trimmed, currentMentions);
+
     setText('');
     setUploads([]);
+    setSelectedMentions([]);
     onClearReply();
     if (textareaRef.current) {
       textareaRef.current.style.height = 'auto';
     }
 
     try {
-      await onSend({ body: trimmed, uploads: currentUploads, replyTo: currentReply });
+      await onSend({
+        body: trimmed,
+        uploads: currentUploads,
+        replyTo: currentReply,
+        mentions: outboundMentions.length > 0 ? outboundMentions : undefined,
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to send message');
       setText(trimmed);
       setUploads(currentUploads);
+      setSelectedMentions(currentMentions);
     } finally {
       setSending(false);
     }
@@ -217,6 +296,8 @@ export function Composer({
     setRecording(false);
   };
 
+  const showMentionPopup = activeMention !== null && mentionCandidates.length > 0 && !recording;
+
   return (
     <div
       onDragOver={(e) => e.preventDefault()}
@@ -271,6 +352,59 @@ export function Composer({
 
         {/* Input Row */}
         <div className="relative flex items-end gap-2">
+          {/* @-Mention Autocomplete Popup */}
+          {showMentionPopup && (
+            <div
+              role="listbox"
+              aria-label="Mention a contact"
+              className="absolute right-0 bottom-13 left-0 z-30 max-h-64 overflow-y-auto rounded-2xl border border-slate-200 bg-white p-1.5 shadow-2xl sm:right-auto sm:left-22 sm:w-80 dark:border-slate-700 dark:bg-[#1b1d24]"
+            >
+              {mentionCandidates.map((ct, i) => {
+                const name = contactDisplayName(ct);
+                const subtitle =
+                  ct.phone_number && ct.phone_number !== name
+                    ? ct.phone_number
+                    : ct.username && ct.username !== name
+                      ? `@${ct.username}`
+                      : '';
+                const highlighted = i === mentionIdx;
+                return (
+                  <button
+                    key={ct.id}
+                    type="button"
+                    role="option"
+                    aria-selected={highlighted}
+                    onMouseEnter={() => setMentionIdx(i)}
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      selectMention(ct);
+                    }}
+                    className={`flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition ${
+                      highlighted
+                        ? 'bg-blue-50 text-slate-900 dark:bg-blue-600/25 dark:text-white'
+                        : 'text-slate-800 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800/70'
+                    }`}
+                  >
+                    <Avatar
+                      id={ct.id}
+                      name={name}
+                      avatarUrl={ct.has_avatar ? api.contactAvatarUrl(ct.id) : undefined}
+                      size="sm"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-sm font-medium">{name}</div>
+                      {subtitle && (
+                        <div className="truncate text-[11px] text-slate-500 dark:text-slate-400">
+                          {subtitle}
+                        </div>
+                      )}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
           {showEmoji && (
             <div className="absolute bottom-14 left-0 z-30 grid grid-cols-8 gap-1 rounded-2xl border border-slate-200 bg-white p-2.5 shadow-2xl dark:border-slate-700 dark:bg-[#1b1d24]">
               {QUICK_EMOJIS.map((em) => (
@@ -351,9 +485,42 @@ export function Composer({
               ref={textareaRef}
               rows={1}
               value={text}
-              onChange={(e) => handleTextChange(e.target.value)}
+              onChange={(e) => handleTextChange(e.target.value, e.target.selectionStart)}
+              onClick={(e) =>
+                syncMentionQuery(e.currentTarget.value, e.currentTarget.selectionStart)
+              }
+              onKeyUp={(e) => {
+                if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) {
+                  syncMentionQuery(e.currentTarget.value, e.currentTarget.selectionStart);
+                }
+              }}
               onPaste={handlePaste}
               onKeyDown={(e) => {
+                if (showMentionPopup) {
+                  if (e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    setMentionIdx((i) => (i + 1) % mentionCandidates.length);
+                    return;
+                  }
+                  if (e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    setMentionIdx(
+                      (i) => (i - 1 + mentionCandidates.length) % mentionCandidates.length,
+                    );
+                    return;
+                  }
+                  if (e.key === 'Enter' || e.key === 'Tab') {
+                    e.preventDefault();
+                    const picked = mentionCandidates[mentionIdx];
+                    if (picked) selectMention(picked);
+                    return;
+                  }
+                  if (e.key === 'Escape') {
+                    e.preventDefault();
+                    setActiveMention(null);
+                    return;
+                  }
+                }
                 if (e.key === 'Enter' && !e.shiftKey) {
                   e.preventDefault();
                   void submitSend();
