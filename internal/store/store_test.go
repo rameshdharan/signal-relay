@@ -157,17 +157,24 @@ func TestMessageDedupPaginationReceiptsReactionsEvents(t *testing.T) {
 		t.Fatalf("page2: len=%d hasMore=%v err=%v", len(page2), hasMore, err)
 	}
 
-	// Outgoing message delivery status monotonic upgrades
+	// Outgoing reply quoting Bob resolves quote_author_name to "Bob" instead of raw UUID
+	qts := int64(2000)
 	outMsg, _, err := st.UpsertMessage(ctx, Message{
 		ConversationID:  convID,
 		SignalTimestamp: 4000,
 		SenderID:        "self-uuid",
 		IsOutgoing:      true,
 		Body:            "outgoing",
+		QuoteTimestamp:  &qts,
+		QuoteAuthorID:   convID,
+		QuoteBody:       "msg",
 		DeliveryStatus:  "sent",
 	})
 	if err != nil {
 		t.Fatalf("outgoing upsert: %v", err)
+	}
+	if outMsg.QuoteAuthorName != "Bob" {
+		t.Fatalf("expected quote_author_name 'Bob', got %q", outMsg.QuoteAuthorName)
 	}
 	upd, err := st.UpdateDeliveryStatus(ctx, []int64{4000}, "read")
 	if err != nil || len(upd) != 1 || upd[0].DeliveryStatus != "read" {

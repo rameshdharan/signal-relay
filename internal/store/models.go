@@ -66,6 +66,7 @@ type Message struct {
 	Body             string       `json:"body"`
 	QuoteTimestamp   *int64       `json:"quote_timestamp,omitempty"`
 	QuoteAuthorID    string       `json:"quote_author_id,omitempty"`
+	QuoteAuthorName  string       `json:"quote_author_name,omitempty"`
 	QuoteBody        string       `json:"quote_body,omitempty"`
 	DeliveryStatus   string       `json:"delivery_status"`
 	IsDeleted        bool         `json:"is_deleted"`

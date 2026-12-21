@@ -62,6 +62,7 @@ export interface Message {
   body: string;
   quote_timestamp?: number;
   quote_author_id?: string;
+  quote_author_name?: string;
   quote_body?: string;
   delivery_status: DeliveryStatus;
   is_deleted: boolean;

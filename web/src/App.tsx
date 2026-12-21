@@ -321,6 +321,9 @@ export function App() {
       body,
       quote_timestamp: replyMsg?.signal_timestamp,
       quote_author_id: replyMsg?.sender_id,
+      quote_author_name: replyMsg?.is_outgoing
+        ? 'You'
+        : replyMsg?.sender_name || replyMsg?.sender_id,
       quote_body: replyMsg?.body,
       delivery_status: 'sending',
       is_deleted: false,

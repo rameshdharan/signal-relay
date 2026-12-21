@@ -759,11 +759,15 @@ func (s *Store) GetMessage(ctx context.Context, id int64) (Message, error) {
 			COALESCE(NULLIF(ct.contact_name,''), NULLIF(ct.profile_name,''), ct.phone_number, m.sender_id),
 			CASE WHEN COALESCE(ct.avatar_path,'') != '' THEN 1 ELSE 0 END,
 			m.is_outgoing, m.body,
-			m.quote_timestamp, COALESCE(m.quote_author_id,''), COALESCE(m.quote_body,''),
+			m.quote_timestamp, COALESCE(m.quote_author_id,''),
+			COALESCE(NULLIF(qct.contact_name,''), NULLIF(qct.profile_name,''), qct.phone_number, m.quote_author_id, ''),
+			COALESCE(m.quote_body,''),
 			m.delivery_status, m.is_deleted, m.expires_in_seconds, COALESCE(m.client_id,''), m.created_at
 		FROM messages m
 		LEFT JOIN contacts ct ON ct.id = m.sender_id
+		LEFT JOIN contacts qct ON m.quote_author_id IS NOT NULL AND (qct.id = m.quote_author_id OR qct.uuid = m.quote_author_id OR qct.phone_number = m.quote_author_id)
 		WHERE m.id = ?
+		LIMIT 1
 	`, id)
 	msg, err := scanMessage(row)
 	if err != nil {
@@ -833,10 +837,17 @@ func (s *Store) ListMessages(ctx context.Context, convID string, beforeTS int64,
 				COALESCE(NULLIF(ct.contact_name,''), NULLIF(ct.profile_name,''), ct.phone_number, m.sender_id),
 				CASE WHEN COALESCE(ct.avatar_path,'') != '' THEN 1 ELSE 0 END,
 				m.is_outgoing, m.body,
-				m.quote_timestamp, COALESCE(m.quote_author_id,''), COALESCE(m.quote_body,''),
+				m.quote_timestamp, COALESCE(m.quote_author_id,''),
+				COALESCE(NULLIF(qct.contact_name,''), NULLIF(qct.profile_name,''), qct.phone_number, m.quote_author_id, ''),
+				COALESCE(m.quote_body,''),
 				m.delivery_status, m.is_deleted, m.expires_in_seconds, COALESCE(m.client_id,''), m.created_at
 			FROM messages m
 			LEFT JOIN contacts ct ON ct.id = m.sender_id
+			LEFT JOIN contacts qct ON qct.id = (
+				SELECT id FROM contacts
+				WHERE m.quote_author_id IS NOT NULL AND (id = m.quote_author_id OR uuid = m.quote_author_id OR phone_number = m.quote_author_id)
+				LIMIT 1
+			)
 			WHERE m.conversation_id = ? AND m.signal_timestamp < ?
 			ORDER BY m.signal_timestamp DESC, m.id DESC
 			LIMIT ?
@@ -848,10 +859,17 @@ func (s *Store) ListMessages(ctx context.Context, convID string, beforeTS int64,
 				COALESCE(NULLIF(ct.contact_name,''), NULLIF(ct.profile_name,''), ct.phone_number, m.sender_id),
 				CASE WHEN COALESCE(ct.avatar_path,'') != '' THEN 1 ELSE 0 END,
 				m.is_outgoing, m.body,
-				m.quote_timestamp, COALESCE(m.quote_author_id,''), COALESCE(m.quote_body,''),
+				m.quote_timestamp, COALESCE(m.quote_author_id,''),
+				COALESCE(NULLIF(qct.contact_name,''), NULLIF(qct.profile_name,''), qct.phone_number, m.quote_author_id, ''),
+				COALESCE(m.quote_body,''),
 				m.delivery_status, m.is_deleted, m.expires_in_seconds, COALESCE(m.client_id,''), m.created_at
 			FROM messages m
 			LEFT JOIN contacts ct ON ct.id = m.sender_id
+			LEFT JOIN contacts qct ON qct.id = (
+				SELECT id FROM contacts
+				WHERE m.quote_author_id IS NOT NULL AND (id = m.quote_author_id OR uuid = m.quote_author_id OR phone_number = m.quote_author_id)
+				LIMIT 1
+			)
 			WHERE m.conversation_id = ?
 			ORDER BY m.signal_timestamp DESC, m.id DESC
 			LIMIT ?
@@ -898,7 +916,7 @@ func scanMessage(r rowScanner) (Message, error) {
 	err := r.Scan(
 		&m.ID, &m.ConversationID, &m.SignalTimestamp, &m.SenderID, &m.SenderName, &senderHasAvatar,
 		&isOut, &m.Body,
-		&quoteTS, &m.QuoteAuthorID, &m.QuoteBody,
+		&quoteTS, &m.QuoteAuthorID, &m.QuoteAuthorName, &m.QuoteBody,
 		&m.DeliveryStatus, &isDel, &m.ExpiresInSeconds, &m.ClientID, &m.CreatedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {

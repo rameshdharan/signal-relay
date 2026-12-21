@@ -242,7 +242,13 @@ export function MessageThread({
                             }`}
                           >
                             <div className="truncate font-semibold opacity-90">
-                              {msg.quote_author_id === selfId ? 'You' : msg.quote_author_id || 'Reply'}
+                              {msg.quote_author_id === selfId
+                                ? 'You'
+                                : msg.quote_author_name ||
+                                  messages.find((m) => m.signal_timestamp === msg.quote_timestamp)
+                                    ?.sender_name ||
+                                  msg.quote_author_id ||
+                                  'Reply'}
                             </div>
                             <div className="line-clamp-2 opacity-80">
                               {msg.quote_body || 'Original message'}
