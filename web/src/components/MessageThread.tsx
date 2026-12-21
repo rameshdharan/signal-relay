@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Check,
@@ -55,9 +55,13 @@ export function MessageThread({
   onExpandPreview,
 }: MessageThreadProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
-  const prevConvIdRef = useRef<string>('');
   const prevLastMsgIdRef = useRef<number>(0);
+  const needsInitialScrollRef = useRef<boolean>(true);
+  const stickToBottomRef = useRef<boolean>(true);
+  const loadingMoreRef = useRef<boolean>(false);
+  loadingMoreRef.current = loadingMore;
 
   const [pickerMsgId, setPickerMsgId] = useState<number | null>(null);
   const [lightboxAtt, setLightboxAtt] = useState<Attachment | null>(null);
@@ -65,25 +69,49 @@ export function MessageThread({
   const [expandingIds, setExpandingIds] = useState<Record<number, boolean>>({});
   const [failedExpandIds, setFailedExpandIds] = useState<Record<number, boolean>>({});
 
-  // Scroll to bottom when switching conversations or receiving a new latest message
-  useEffect(() => {
-    const lastId = messages.length > 0 ? messages[messages.length - 1].id : 0;
-    const convChanged = prevConvIdRef.current !== conversation.id;
-    const newLatestMsg = lastId !== prevLastMsgIdRef.current && messages.length > 0;
+  // Reset scroll state whenever switching to a different conversation
+  useLayoutEffect(() => {
+    needsInitialScrollRef.current = true;
+    stickToBottomRef.current = true;
+    prevLastMsgIdRef.current = 0;
+  }, [conversation.id]);
 
-    if (convChanged || newLatestMsg) {
-      const el = scrollRef.current;
-      const nearBottom =
-        convChanged ||
-        !el ||
-        el.scrollHeight - el.scrollTop - el.clientHeight < 220;
-      if (nearBottom) {
-        bottomRef.current?.scrollIntoView({ behavior: convChanged ? 'auto' : 'smooth' });
-      }
+  // Snap to bottom when a conversation's messages first load, or smoothly scroll on new messages
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!el || messages.length === 0) return;
+
+    const lastId = messages[messages.length - 1].id;
+    const newLatestMsg = lastId !== prevLastMsgIdRef.current;
+
+    if (needsInitialScrollRef.current) {
+      needsInitialScrollRef.current = false;
+      stickToBottomRef.current = true;
+      el.scrollTop = el.scrollHeight;
+      requestAnimationFrame(() => {
+        if (scrollRef.current && stickToBottomRef.current) {
+          scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+        }
+      });
+    } else if (newLatestMsg && stickToBottomRef.current) {
+      bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
     }
-    prevConvIdRef.current = conversation.id;
+
     prevLastMsgIdRef.current = lastId;
   }, [conversation.id, messages]);
+
+  // Keep pinned to bottom as images / link previews finish loading and expand content height
+  useEffect(() => {
+    const contentEl = contentRef.current;
+    if (!contentEl || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => {
+      if (stickToBottomRef.current && !loadingMoreRef.current && scrollRef.current) {
+        scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+      }
+    });
+    ro.observe(contentEl);
+    return () => ro.disconnect();
+  }, [conversation.id]);
 
   const jumpToTimestamp = (ts: number) => {
     const target = document.getElementById(`msg-ts-${ts}`);
@@ -133,6 +161,11 @@ export function MessageThread({
       <div
         ref={scrollRef}
         onClick={() => setPickerMsgId(null)}
+        onScroll={() => {
+          const el = scrollRef.current;
+          if (!el || needsInitialScrollRef.current) return;
+          stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+        }}
         className="flex-1 overflow-y-auto px-4 py-4"
       >
         {hasMore && (
@@ -153,7 +186,7 @@ export function MessageThread({
           </div>
         )}
 
-        <div className="mx-auto flex max-w-3xl flex-col gap-1.5">
+        <div ref={contentRef} className="mx-auto flex max-w-3xl flex-col gap-1.5">
           {messages.map((msg, idx) => {
             const prev = idx > 0 ? messages[idx - 1] : null;
             const prevDay = prev ? new Date(prev.signal_timestamp).toDateString() : '';
