@@ -207,34 +207,29 @@ func ImportDesktop(ctx context.Context, st *store.Store, ms *media.Store, opts O
 		}
 	}
 
-	// 3. Query conversations
+	// 3. Introspect conversations schema (Signal Desktop schemas vary across versions, e.g. uuid was removed in favor of serviceId)
+	convCols, err := getTableColumns(ctx, sqlcipherBin, dstDB, sqlKey, "conversations")
+	if err != nil {
+		return nil, fmt.Errorf("inspect Signal Desktop conversations schema: %w", err)
+	}
+
 	type sdConv struct {
-		ID               string `json:"id"`
-		Type             string `json:"type"`
-		E164             string `json:"e164"`
-		ServiceID        string `json:"serviceId"`
-		UUID             string `json:"uuid"`
-		GroupID          string `json:"groupId"`
-		Name             string `json:"name"`
-		ProfileName      string `json:"profileName"`
-		ProfileFullName  string `json:"profileFullName"`
-		ActiveAt         int64  `json:"active_at"`
+		ID                string `json:"id"`
+		Type              string `json:"type"`
+		E164              string `json:"e164"`
+		ServiceID         string `json:"serviceId"`
+		UUID              string `json:"uuid"`
+		ACI               string `json:"aci"`
+		GroupID           string `json:"groupId"`
+		Name              string `json:"name"`
+		ProfileName       string `json:"profileName"`
+		ProfileFamilyName string `json:"profileFamilyName"`
+		ProfileFullName   string `json:"profileFullName"`
+		ActiveAt          int64  `json:"active_at"`
+		JSON              string `json:"json"`
 	}
 	var convRows []sdConv
-	if err := runSQLCipherJSON(ctx, sqlcipherBin, dstDB, sqlKey, `
-		SELECT
-			COALESCE(id, '') AS id,
-			COALESCE(type, '') AS type,
-			COALESCE(e164, '') AS e164,
-			COALESCE(serviceId, '') AS serviceId,
-			COALESCE(uuid, '') AS uuid,
-			COALESCE(groupId, '') AS groupId,
-			COALESCE(name, '') AS name,
-			COALESCE(profileName, '') AS profileName,
-			COALESCE(profileFullName, '') AS profileFullName,
-			COALESCE(active_at, 0) AS active_at
-		FROM conversations;
-	`, &convRows); err != nil {
+	if err := runSQLCipherJSON(ctx, sqlcipherBin, dstDB, sqlKey, buildConversationsQuery(convCols), &convRows); err != nil {
 		return nil, fmt.Errorf("query Signal Desktop conversations: %w", err)
 	}
 
@@ -245,38 +240,48 @@ func ImportDesktop(ctx context.Context, st *store.Store, ms *media.Store, opts O
 		if c.ID == "" {
 			continue
 		}
+		var cMeta struct {
+			GroupID string `json:"groupId"`
+			UUID    string `json:"uuid"`
+			E164    string `json:"e164"`
+			Name    string `json:"name"`
+		}
+		if c.JSON != "" {
+			_ = json.Unmarshal([]byte(c.JSON), &cMeta)
+		}
+
 		if c.Type == "group" {
-			gid := c.GroupID
-			if gid == "" {
-				gid = c.ID
-			}
-			// Signal Desktop may store groupId as raw bytes/hex or base64; keep consistent string ID.
+			gid := firstNonEmpty(c.GroupID, cMeta.GroupID, c.ID)
 			convIDMap[c.ID] = gid
 			report.Conversations++
 			if !opts.DryRun {
 				_, _ = st.UpsertConversation(ctx, store.Conversation{
 					ID:        gid,
 					Type:      "group",
-					Title:     c.Name,
+					Title:     firstNonEmpty(c.Name, cMeta.Name),
 					UpdatedAt: c.ActiveAt,
 				})
 			}
 		} else {
-			uid := strings.TrimPrefix(firstNonEmpty(c.ServiceID, c.UUID), "ACI:")
-			if uid == "" && c.E164 == "" {
+			uid := strings.TrimPrefix(firstNonEmpty(c.ServiceID, c.ACI, c.UUID, cMeta.UUID), "ACI:")
+			e164 := firstNonEmpty(c.E164, cMeta.E164)
+			if uid == "" && e164 == "" {
 				report.Skipped++
 				continue
 			}
-			profName := firstNonEmpty(c.ProfileFullName, c.ProfileName)
-			canonicalID := firstNonEmpty(uid, c.E164)
+			profName := c.ProfileFullName
+			if profName == "" {
+				profName = strings.TrimSpace(c.ProfileName + " " + c.ProfileFamilyName)
+			}
+			canonicalID := firstNonEmpty(uid, e164)
 			convIDMap[c.ID] = canonicalID
 			report.Contacts++
 			report.Conversations++
 			if !opts.DryRun {
 				contact, err := st.UpsertContact(ctx, store.Contact{
 					UUID:        uid,
-					PhoneNumber: c.E164,
-					ContactName: c.Name,
+					PhoneNumber: e164,
+					ContactName: firstNonEmpty(c.Name, cMeta.Name),
 					ProfileName: profName,
 					UpdatedAt:   c.ActiveAt,
 				})
@@ -299,7 +304,12 @@ func ImportDesktop(ctx context.Context, st *store.Store, ms *media.Store, opts O
 		}
 	}
 
-	// 4. Query messages (including JSON blob for attachments, quotes, and reactions)
+	// 4. Introspect messages schema & query messages
+	msgCols, err := getTableColumns(ctx, sqlcipherBin, dstDB, sqlKey, "messages")
+	if err != nil {
+		return nil, fmt.Errorf("inspect Signal Desktop messages schema: %w", err)
+	}
+
 	type sdMsg struct {
 		ID             string `json:"id"`
 		ConversationID string `json:"conversationId"`
@@ -308,26 +318,57 @@ func ImportDesktop(ctx context.Context, st *store.Store, ms *media.Store, opts O
 		Source         string `json:"source"`
 		SourceService  string `json:"sourceServiceId"`
 		SourceUUID     string `json:"sourceUuid"`
+		SourceACI      string `json:"sourceAci"`
 		Body           string `json:"body"`
 		JSON           string `json:"json"`
 	}
 	var msgRows []sdMsg
-	if err := runSQLCipherJSON(ctx, sqlcipherBin, dstDB, sqlKey, `
-		SELECT
-			COALESCE(id, '') AS id,
-			COALESCE(conversationId, '') AS conversationId,
-			COALESCE(sent_at, 0) AS sent_at,
-			COALESCE(type, '') AS type,
-			COALESCE(source, '') AS source,
-			COALESCE(sourceServiceId, '') AS sourceServiceId,
-			COALESCE(sourceUuid, '') AS sourceUuid,
-			COALESCE(body, '') AS body,
-			COALESCE(json, '{}') AS json
-		FROM messages
-		WHERE sent_at > 0 AND type IN ('incoming', 'outgoing')
-		ORDER BY sent_at ASC;
-	`, &msgRows); err != nil {
+	if err := runSQLCipherJSON(ctx, sqlcipherBin, dstDB, sqlKey, buildMessagesQuery(msgCols), &msgRows); err != nil {
 		return nil, fmt.Errorf("query Signal Desktop messages: %w", err)
+	}
+
+	// 4b. Optionally query message_attachments table (present in modern Signal Desktop 7.x+)
+	type sdAttachment struct {
+		MessageID   string `json:"messageId"`
+		ContentType string `json:"contentType"`
+		FileName    string `json:"fileName"`
+		Path        string `json:"path"`
+		Size        int64  `json:"size"`
+		Width       *int   `json:"width"`
+		Height      *int   `json:"height"`
+		LocalKey    string `json:"localKey"`
+		Flags       int    `json:"flags"`
+		IsVoiceNote int    `json:"isVoiceNote"`
+	}
+	tableAttachments := make(map[string][]sdAttachment)
+	if attCols, err := getTableColumns(ctx, sqlcipherBin, dstDB, sqlKey, "message_attachments"); err == nil && len(attCols) > 0 {
+		var attRows []sdAttachment
+		if err := runSQLCipherJSON(ctx, sqlcipherBin, dstDB, sqlKey, buildAttachmentsQuery(attCols), &attRows); err == nil {
+			for _, a := range attRows {
+				if a.MessageID != "" && a.Path != "" {
+					tableAttachments[a.MessageID] = append(tableAttachments[a.MessageID], a)
+				}
+			}
+		}
+	}
+
+	// 4c. Optionally query reactions table (present in modern Signal Desktop versions)
+	type sdReaction struct {
+		MessageID string `json:"messageId"`
+		Emoji     string `json:"emoji"`
+		FromID    string `json:"fromId"`
+		Timestamp int64  `json:"timestamp"`
+	}
+	tableReactions := make(map[string][]sdReaction)
+	if rxCols, err := getTableColumns(ctx, sqlcipherBin, dstDB, sqlKey, "reactions"); err == nil && len(rxCols) > 0 {
+		var rxRows []sdReaction
+		if err := runSQLCipherJSON(ctx, sqlcipherBin, dstDB, sqlKey, buildReactionsQuery(rxCols), &rxRows); err == nil {
+			for _, r := range rxRows {
+				if r.MessageID != "" && r.Emoji != "" {
+					tableReactions[r.MessageID] = append(tableReactions[r.MessageID], r)
+				}
+			}
+		}
 	}
 
 	selfID := ""
@@ -349,27 +390,42 @@ func ImportDesktop(ctx context.Context, st *store.Store, ms *media.Store, opts O
 				Author string `json:"author"`
 				Text   string `json:"text"`
 			} `json:"quote"`
-			Attachments []struct {
-				ContentType string `json:"contentType"`
-				FileName    string `json:"fileName"`
-				Path        string `json:"path"`
-				Size        int64  `json:"size"`
-				Width       *int   `json:"width"`
-				Height      *int   `json:"height"`
-				LocalKey    string `json:"localKey"`
-				Flags       int    `json:"flags"`
-			} `json:"attachments"`
-			Reactions []struct {
-				Emoji     string `json:"emoji"`
-				FromID    string `json:"fromId"`
-				Timestamp int64  `json:"timestamp"`
-			} `json:"reactions"`
-			IsDeleted bool `json:"isDeleted"`
+			Attachments []sdAttachment `json:"attachments"`
+			Reactions   []sdReaction   `json:"reactions"`
+			IsDeleted   bool           `json:"isDeleted"`
 		}
-		_ = json.Unmarshal([]byte(m.JSON), &meta)
+		if m.JSON != "" {
+			_ = json.Unmarshal([]byte(m.JSON), &meta)
+		}
+
+		// Merge attachments from message_attachments table + inline JSON (deduplicated by path)
+		allAttachments := make([]sdAttachment, 0, len(meta.Attachments)+len(tableAttachments[m.ID]))
+		seenPaths := make(map[string]bool)
+		for _, a := range meta.Attachments {
+			if a.Path != "" && !seenPaths[a.Path] {
+				seenPaths[a.Path] = true
+				allAttachments = append(allAttachments, a)
+			}
+		}
+		for _, a := range tableAttachments[m.ID] {
+			if a.Path != "" && !seenPaths[a.Path] {
+				seenPaths[a.Path] = true
+				allAttachments = append(allAttachments, a)
+			}
+		}
+
+		// Merge reactions from reactions table + inline JSON
+		allReactions := make([]sdReaction, 0, len(meta.Reactions)+len(tableReactions[m.ID]))
+		allReactions = append(allReactions, meta.Reactions...)
+		allReactions = append(allReactions, tableReactions[m.ID]...)
 
 		isOutgoing := m.Type == "outgoing"
-		senderID := firstNonEmpty(strings.TrimPrefix(m.SourceService, "ACI:"), m.SourceUUID, m.Source)
+		senderID := firstNonEmpty(
+			strings.TrimPrefix(m.SourceService, "ACI:"),
+			strings.TrimPrefix(m.SourceACI, "ACI:"),
+			m.SourceUUID,
+			m.Source,
+		)
 		if isOutgoing && selfID != "" {
 			senderID = selfID
 		}
@@ -379,8 +435,8 @@ func ImportDesktop(ctx context.Context, st *store.Store, ms *media.Store, opts O
 
 		report.Messages++
 		if opts.DryRun {
-			report.Attachments += len(meta.Attachments)
-			report.Reactions += len(meta.Reactions)
+			report.Attachments += len(allAttachments)
+			report.Reactions += len(allReactions)
 			continue
 		}
 
@@ -408,7 +464,7 @@ func ImportDesktop(ctx context.Context, st *store.Store, ms *media.Store, opts O
 		}
 
 		// Import reactions
-		for _, rx := range meta.Reactions {
+		for _, rx := range allReactions {
 			if rx.Emoji == "" {
 				continue
 			}
@@ -434,8 +490,8 @@ func ImportDesktop(ctx context.Context, st *store.Store, ms *media.Store, opts O
 		}
 
 		// Import attachments if not already present on message
-		if ms != nil && len(meta.Attachments) > 0 && len(persisted.Attachments) == 0 {
-			for _, att := range meta.Attachments {
+		if ms != nil && len(allAttachments) > 0 && len(persisted.Attachments) == 0 {
+			for _, att := range allAttachments {
 				if att.Path == "" {
 					continue
 				}
@@ -460,7 +516,7 @@ func ImportDesktop(ctx context.Context, st *store.Store, ms *media.Store, opts O
 					Size:        saved.Size,
 					Width:       att.Width,
 					Height:      att.Height,
-					VoiceNote:   (att.Flags & 1) != 0,
+					VoiceNote:   att.IsVoiceNote != 0 || (att.Flags&1) != 0,
 					LocalPath:   saved.LocalPath,
 					SHA256:      saved.SHA256,
 					CreatedAt:   m.SentAt,
@@ -477,6 +533,125 @@ func ImportDesktop(ctx context.Context, st *store.Store, ms *media.Store, opts O
 	}
 
 	return report, nil
+}
+
+func getTableColumns(ctx context.Context, bin, dbPath, hexKey, table string) (map[string]bool, error) {
+	var rows []struct {
+		Name string `json:"name"`
+	}
+	query := fmt.Sprintf(`PRAGMA table_info("%s");`, table)
+	if err := runSQLCipherJSON(ctx, bin, dbPath, hexKey, query, &rows); err != nil {
+		return nil, err
+	}
+	cols := make(map[string]bool, len(rows))
+	for _, r := range rows {
+		cols[r.Name] = true
+	}
+	return cols, nil
+}
+
+func textCol(cols map[string]bool, colName, alias string) string {
+	if cols[colName] {
+		return fmt.Sprintf(`COALESCE(CAST("%s" AS TEXT), '') AS %s`, colName, alias)
+	}
+	return fmt.Sprintf(`'' AS %s`, alias)
+}
+
+func intCol(cols map[string]bool, colName, alias string) string {
+	if cols[colName] {
+		return fmt.Sprintf(`COALESCE("%s", 0) AS %s`, colName, alias)
+	}
+	return fmt.Sprintf(`0 AS %s`, alias)
+}
+
+func nullableIntCol(cols map[string]bool, colName, alias string) string {
+	if cols[colName] {
+		return fmt.Sprintf(`"%s" AS %s`, colName, alias)
+	}
+	return fmt.Sprintf(`NULL AS %s`, alias)
+}
+
+func buildConversationsQuery(cols map[string]bool) string {
+	selects := []string{
+		textCol(cols, "id", "id"),
+		textCol(cols, "type", "type"),
+		textCol(cols, "e164", "e164"),
+		textCol(cols, "serviceId", "serviceId"),
+		textCol(cols, "uuid", "uuid"),
+		textCol(cols, "aci", "aci"),
+		textCol(cols, "groupId", "groupId"),
+		textCol(cols, "name", "name"),
+		textCol(cols, "profileName", "profileName"),
+		textCol(cols, "profileFamilyName", "profileFamilyName"),
+		textCol(cols, "profileFullName", "profileFullName"),
+		intCol(cols, "active_at", "active_at"),
+		textCol(cols, "json", "json"),
+	}
+	return "SELECT\n\t" + strings.Join(selects, ",\n\t") + "\nFROM conversations;"
+}
+
+func buildMessagesQuery(cols map[string]bool) string {
+	selects := []string{
+		textCol(cols, "id", "id"),
+		textCol(cols, "conversationId", "conversationId"),
+		intCol(cols, "sent_at", "sent_at"),
+		textCol(cols, "type", "type"),
+		textCol(cols, "source", "source"),
+		textCol(cols, "sourceServiceId", "sourceServiceId"),
+		textCol(cols, "sourceUuid", "sourceUuid"),
+		textCol(cols, "sourceAci", "sourceAci"),
+		textCol(cols, "body", "body"),
+		textCol(cols, "json", "json"),
+	}
+	where := make([]string, 0, 2)
+	if cols["sent_at"] {
+		where = append(where, "sent_at > 0")
+	}
+	if cols["type"] {
+		where = append(where, "type IN ('incoming', 'outgoing')")
+	}
+	q := "SELECT\n\t" + strings.Join(selects, ",\n\t") + "\nFROM messages"
+	if len(where) > 0 {
+		q += "\nWHERE " + strings.Join(where, " AND ")
+	}
+	if cols["sent_at"] {
+		q += "\nORDER BY sent_at ASC"
+	}
+	return q + ";"
+}
+
+func buildAttachmentsQuery(cols map[string]bool) string {
+	selects := []string{
+		textCol(cols, "messageId", "messageId"),
+		textCol(cols, "contentType", "contentType"),
+		textCol(cols, "fileName", "fileName"),
+		textCol(cols, "path", "path"),
+		intCol(cols, "size", "size"),
+		nullableIntCol(cols, "width", "width"),
+		nullableIntCol(cols, "height", "height"),
+		textCol(cols, "localKey", "localKey"),
+		intCol(cols, "flags", "flags"),
+		intCol(cols, "isVoiceNote", "isVoiceNote"),
+	}
+	q := "SELECT\n\t" + strings.Join(selects, ",\n\t") + "\nFROM message_attachments"
+	if cols["path"] {
+		q += "\nWHERE path IS NOT NULL AND path != ''"
+	}
+	return q + ";"
+}
+
+func buildReactionsQuery(cols map[string]bool) string {
+	tsCol := "timestamp"
+	if !cols["timestamp"] && cols["targetTimestamp"] {
+		tsCol = "targetTimestamp"
+	}
+	selects := []string{
+		textCol(cols, "messageId", "messageId"),
+		textCol(cols, "emoji", "emoji"),
+		textCol(cols, "fromId", "fromId"),
+		intCol(cols, tsCol, "timestamp"),
+	}
+	return "SELECT\n\t" + strings.Join(selects, ",\n\t") + "\nFROM reactions;"
 }
 
 func readMacKeychainSecret(ctx context.Context) (string, error) {
