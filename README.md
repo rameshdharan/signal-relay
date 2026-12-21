@@ -85,3 +85,8 @@ go run ./cmd/signal-relay serve --dev-insecure-cookie --debug
 # In another terminal:
 cd web && npm run dev
 ```
+
+## License
+
+Licensed under the [MIT License](LICENSE).
+
