@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Plus, RefreshCw, Search, Settings, X } from 'lucide-react';
 import type { Contact, Conversation, TypingEvent } from '../types';
+import { api } from '../api/client';
 import { formatRelativeTime } from '../store/chatState';
 import { Avatar } from './Avatar';
 
@@ -160,7 +161,9 @@ export function ConversationList({
                 : 'typing...'
               : conv.last_message_body
                 ? `${conv.last_message_outgoing ? 'You: ' : ''}${conv.last_message_body}`
-                : conv.peer_phone || 'No messages yet';
+                : conv.last_message_ts > 0
+                  ? `${conv.last_message_outgoing ? 'You: ' : ''}Attachment`
+                  : conv.peer_phone || 'No messages yet';
 
             return (
               <button
@@ -172,7 +175,12 @@ export function ConversationList({
                     : 'hover:bg-slate-800/60'
                 }`}
               >
-                <Avatar id={conv.id} name={conv.title} type={conv.type} />
+                <Avatar
+                  id={conv.id}
+                  name={conv.title}
+                  type={conv.type}
+                  avatarUrl={conv.has_avatar ? api.conversationAvatarUrl(conv.id) : undefined}
+                />
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center justify-between gap-2">
                     <span className="truncate text-sm font-medium text-slate-100">
@@ -271,6 +279,7 @@ export function ConversationList({
                           id={ct.id}
                           name={name}
                           type={ct.is_self ? 'note_to_self' : 'direct'}
+                          avatarUrl={ct.has_avatar ? api.contactAvatarUrl(ct.id) : undefined}
                           size="sm"
                         />
                         <div className="min-w-0 flex-1">

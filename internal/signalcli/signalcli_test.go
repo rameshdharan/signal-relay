@@ -236,6 +236,7 @@ func (f *fakeRPC) SendReceipt(context.Context, ReceiptParams) error             
 func (f *fakeRPC) SendTyping(context.Context, TypingParams) error               { return nil }
 func (f *fakeRPC) RemoteDelete(context.Context, RemoteDeleteParams) error       { return nil }
 func (f *fakeRPC) GetAttachment(_ context.Context, _, _, _ string) ([]byte, error) { return []byte("imgdata"), nil }
+func (f *fakeRPC) GetAvatar(_ context.Context, _, _, _ string) ([]byte, error)     { return []byte("avatarbytes"), nil }
 
 func TestIngestorEnvelopes(t *testing.T) {
 	ctx := context.Background()

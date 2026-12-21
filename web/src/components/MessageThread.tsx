@@ -95,7 +95,12 @@ export function MessageThread({
         >
           <ArrowLeft className="h-5 w-5" />
         </button>
-        <Avatar id={conversation.id} name={conversation.title} type={conversation.type} />
+        <Avatar
+          id={conversation.id}
+          name={conversation.title}
+          type={conversation.type}
+          avatarUrl={conversation.has_avatar ? api.conversationAvatarUrl(conversation.id) : undefined}
+        />
         <div className="min-w-0 flex-1">
           <h2 className="truncate text-sm font-semibold text-white">{conversation.title}</h2>
           <p className="truncate text-xs text-slate-400">
@@ -179,6 +184,9 @@ export function MessageThread({
                         <Avatar
                           id={msg.sender_id}
                           name={msg.sender_name || msg.sender_id}
+                          avatarUrl={
+                            msg.sender_has_avatar ? api.contactAvatarUrl(msg.sender_id) : undefined
+                          }
                           size="sm"
                         />
                       )}

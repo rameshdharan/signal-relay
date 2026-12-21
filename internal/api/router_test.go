@@ -60,6 +60,9 @@ func (m *mockRPC) RemoteDelete(context.Context, signalcli.RemoteDeleteParams) er
 func (m *mockRPC) GetAttachment(context.Context, string, string, string) ([]byte, error) {
 	return nil, nil
 }
+func (m *mockRPC) GetAvatar(context.Context, string, string, string) ([]byte, error) {
+	return nil, nil
+}
 
 type pipeListener struct {
 	ch     chan net.Conn
@@ -154,10 +157,11 @@ func TestEndToEndHTTPWebSocketAndCatchUp(t *testing.T) {
 		Ingestor: ing,
 	})
 
-	// Seed self & a group with base64 special chars ('/', '+', '=')
+	// Seed self & a group with base64 special chars ('/', '+', '=') and an avatar
 	_, _ = st.UpsertContact(ctx, store.Contact{UUID: "self-uuid", PhoneNumber: "+15550001111", IsSelf: true})
 	groupID := "Abc+Def/1234=="
-	_, _ = st.UpsertConversation(ctx, store.Conversation{ID: groupID, Type: "group", Title: "Core Team"})
+	savedAvatar, _ := ms.SaveBytes([]byte("\x89PNG\r\n\x1a\nfake-png-avatar"), "image/png", "group.png")
+	_, _ = st.UpsertConversation(ctx, store.Conversation{ID: groupID, Type: "group", Title: "Core Team", AvatarPath: savedAvatar.LocalPath})
 
 	pipeLn := newPipeListener()
 	ts := httptest.NewUnstartedServer(srv.Handler())
@@ -302,6 +306,14 @@ func TestEndToEndHTTPWebSocketAndCatchUp(t *testing.T) {
 	_ = attResp.Body.Close()
 	if attResp.StatusCode != http.StatusOK || string(attBody) != "hello attachment content" {
 		t.Fatalf("unexpected attachment download: status=%d body=%q", attResp.StatusCode, string(attBody))
+	}
+
+	// 7b. Verify authenticated group avatar download (with URL-escaped base64 group ID)
+	avResp := authDo(http.MethodGet, "/api/v1/avatars/conversations/"+escapedGroup, nil, "")
+	avBody, _ := io.ReadAll(avResp.Body)
+	_ = avResp.Body.Close()
+	if avResp.StatusCode != http.StatusOK || !bytes.HasPrefix(avBody, []byte("\x89PNG")) {
+		t.Fatalf("unexpected avatar download: status=%d len=%d", avResp.StatusCode, len(avBody))
 	}
 
 	// 8. Verify reaction & remote delete endpoints

@@ -85,9 +85,11 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/v1/messages/{id}/reactions", s.requireOrigin(s.requireAuth(s.handleSendReaction)))
 	s.mux.HandleFunc("DELETE /api/v1/messages/{id}", s.requireOrigin(s.requireAuth(s.handleDeleteMessage)))
 
-	// Attachments
+	// Attachments & Avatars
 	s.mux.HandleFunc("POST /api/v1/attachments/upload", s.requireOrigin(s.requireAuth(s.handleUploadAttachment)))
 	s.mux.HandleFunc("GET /api/v1/attachments/{id}", s.requireAuth(s.handleGetAttachment))
+	s.mux.HandleFunc("GET /api/v1/avatars/conversations/{id}", s.requireAuth(s.handleGetConversationAvatar))
+	s.mux.HandleFunc("GET /api/v1/avatars/contacts/{id}", s.requireAuth(s.handleGetContactAvatar))
 
 	// Contacts & Event Catch-up
 	s.mux.HandleFunc("GET /api/v1/contacts", s.requireAuth(s.handleListContacts))
@@ -862,6 +864,30 @@ func (s *Server) handleGetAttachment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	media.ServeAttachment(w, r, att)
+}
+
+func (s *Server) handleGetConversationAvatar(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	conv, err := s.deps.Store.GetConversation(r.Context(), id)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	if conv.AvatarPath == "" {
+		http.NotFound(w, r)
+		return
+	}
+	media.ServeAvatar(w, r, conv.AvatarPath)
+}
+
+func (s *Server) handleGetContactAvatar(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	ct, err := s.deps.Store.GetContact(r.Context(), id)
+	if err != nil || ct.AvatarPath == "" {
+		http.NotFound(w, r)
+		return
+	}
+	media.ServeAvatar(w, r, ct.AvatarPath)
 }
 
 func (s *Server) handleListContacts(w http.ResponseWriter, r *http.Request) {

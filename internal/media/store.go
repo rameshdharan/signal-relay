@@ -311,6 +311,40 @@ func ServeAttachment(w http.ResponseWriter, r *http.Request, att store.Attachmen
 	http.ServeContent(w, r, filename, info.ModTime(), f)
 }
 
+// ServeAvatar streams an avatar image file with safe image Content-Type detection and private caching.
+func ServeAvatar(w http.ResponseWriter, r *http.Request, localPath string) {
+	if localPath == "" {
+		http.NotFound(w, r)
+		return
+	}
+	f, err := os.Open(localPath)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	defer f.Close()
+
+	info, err := f.Stat()
+	if err != nil {
+		http.Error(w, "avatar stat failed", http.StatusInternalServerError)
+		return
+	}
+
+	head := make([]byte, 512)
+	n, _ := f.Read(head)
+	_, _ = f.Seek(0, io.SeekStart)
+
+	ct := http.DetectContentType(head[:n])
+	if !strings.HasPrefix(ct, "image/") {
+		ct = "image/jpeg"
+	}
+
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Type", ct)
+	w.Header().Set("Cache-Control", "private, max-age=3600")
+	http.ServeContent(w, r, "avatar", info.ModTime(), f)
+}
+
 func normalizeContentType(hint string, head []byte, filename string) string {
 	if hint != "" {
 		if mt, _, err := mime.ParseMediaType(hint); err == nil && mt != "" && mt != "application/octet-stream" {

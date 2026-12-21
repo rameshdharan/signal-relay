@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -91,6 +92,13 @@ func (in *Ingestor) SyncContactsAndGroups(ctx context.Context) error {
 		in.logger.Warn("upsert self contact", "err", err)
 	}
 
+	type avatarTask struct {
+		contactID  string
+		recipient  string
+		groupID    string
+	}
+	var avatarTasks []avatarTask
+
 	contacts, err := in.rpc.ListContacts(ctx)
 	if err != nil {
 		return fmt.Errorf("listContacts: %w", err)
@@ -114,6 +122,9 @@ func (in *Ingestor) SyncContactsAndGroups(ctx context.Context) error {
 		}
 		if isSelf {
 			selfContact = c
+		}
+		if target := firstNonEmpty(rc.Number, rc.UUID); target != "" {
+			avatarTasks = append(avatarTasks, avatarTask{contactID: c.ID, recipient: target})
 		}
 	}
 
@@ -146,6 +157,7 @@ func (in *Ingestor) SyncContactsAndGroups(ctx context.Context) error {
 			in.logger.Warn("upsert group conversation", "groupId", g.ID, "err", err)
 			continue
 		}
+		avatarTasks = append(avatarTasks, avatarTask{groupID: g.ID})
 
 		adminSet := map[string]bool{}
 		for _, a := range g.Admins {
@@ -182,6 +194,59 @@ func (in *Ingestor) SyncContactsAndGroups(ctx context.Context) error {
 		if err := in.store.SetGroupMembers(ctx, g.ID, members); err != nil {
 			in.logger.Warn("set group members", "groupId", g.ID, "err", err)
 		}
+	}
+
+	// Fetch contact & group avatars concurrently (best-effort, bounded concurrency)
+	if in.media != nil && len(avatarTasks) > 0 {
+		sem := make(chan struct{}, 6)
+		var wg sync.WaitGroup
+		for _, task := range avatarTasks {
+			task := task
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				select {
+				case sem <- struct{}{}:
+					defer func() { <-sem }()
+				case <-ctx.Done():
+					return
+				}
+
+				actx, cancel := context.WithTimeout(ctx, 5*time.Second)
+				defer cancel()
+
+				var data []byte
+				if task.groupID != "" {
+					data, _ = in.rpc.GetAvatar(actx, "", "", task.groupID)
+				} else {
+					data, _ = in.rpc.GetAvatar(actx, "", task.recipient, "")
+					if len(data) == 0 {
+						data, _ = in.rpc.GetAvatar(actx, task.recipient, "", "")
+					}
+				}
+				if len(data) == 0 {
+					return
+				}
+				saved, err := in.media.SaveBytes(data, "", "avatar.jpg")
+				if err != nil {
+					return
+				}
+				if task.groupID != "" {
+					if err := in.store.SetConversationAvatar(actx, task.groupID, saved.LocalPath); err == nil {
+						if conv, err := in.store.GetConversation(actx, task.groupID); err == nil {
+							in.publish(actx, "conversation.updated", conv)
+						}
+					}
+				} else if task.contactID != "" {
+					if err := in.store.SetContactAvatar(actx, task.contactID, saved.LocalPath); err == nil {
+						if conv, err := in.store.GetConversation(actx, task.contactID); err == nil {
+							in.publish(actx, "conversation.updated", conv)
+						}
+					}
+				}
+			}()
+		}
+		wg.Wait()
 	}
 
 	return nil

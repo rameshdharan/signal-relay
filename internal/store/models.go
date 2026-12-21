@@ -7,7 +7,8 @@ type Contact struct {
 	Username    string `json:"username,omitempty"`
 	ProfileName string `json:"profile_name"`
 	ContactName string `json:"contact_name"`
-	AvatarPath  string `json:"avatar_path,omitempty"`
+	AvatarPath  string `json:"-"`
+	HasAvatar   bool   `json:"has_avatar"`
 	IsSelf      bool   `json:"is_self"`
 	UpdatedAt   int64  `json:"updated_at"`
 }
@@ -32,7 +33,8 @@ type Conversation struct {
 	ID                string `json:"id"`
 	Type              string `json:"type"` // direct | group | note_to_self
 	Title             string `json:"title"`
-	AvatarPath        string `json:"avatar_path,omitempty"`
+	AvatarPath        string `json:"-"`
+	HasAvatar         bool   `json:"has_avatar"`
 	LastMessageID     int64  `json:"last_message_id,omitempty"`
 	LastMessageTS     int64  `json:"last_message_ts"`
 	LastMessageBody   string `json:"last_message_body,omitempty"`
@@ -59,6 +61,7 @@ type Message struct {
 	SignalTimestamp  int64        `json:"signal_timestamp"`
 	SenderID         string       `json:"sender_id"`
 	SenderName       string       `json:"sender_name,omitempty"`
+	SenderHasAvatar  bool         `json:"sender_has_avatar,omitempty"`
 	IsOutgoing       bool         `json:"is_outgoing"`
 	Body             string       `json:"body"`
 	QuoteTimestamp   *int64       `json:"quote_timestamp,omitempty"`

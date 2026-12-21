@@ -5,7 +5,7 @@ export interface Contact {
   username?: string;
   profile_name: string;
   contact_name: string;
-  avatar_path?: string;
+  has_avatar?: boolean;
   is_self: boolean;
   updated_at: number;
 }
@@ -14,7 +14,7 @@ export interface Conversation {
   id: string;
   type: 'direct' | 'group' | 'note_to_self';
   title: string;
-  avatar_path?: string;
+  has_avatar?: boolean;
   last_message_id?: number;
   last_message_ts: number;
   last_message_body?: string;
@@ -57,6 +57,7 @@ export interface Message {
   signal_timestamp: number;
   sender_id: string;
   sender_name?: string;
+  sender_has_avatar?: boolean;
   is_outgoing: boolean;
   body: string;
   quote_timestamp?: number;

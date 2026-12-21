@@ -235,19 +235,60 @@ func ImportDesktop(ctx context.Context, st *store.Store, ms *media.Store, opts O
 
 	report := &Report{}
 	convIDMap := make(map[string]string, len(convRows)) // Signal Desktop conv.id -> SignalRelay canonical conv.id
+	attachDir := filepath.Join(signalDir, "attachments.noindex")
+
+	importAvatar := func(ref *struct {
+		Path     string `json:"path"`
+		LocalKey string `json:"localKey"`
+	}) string {
+		if opts.DryRun || ms == nil || ref == nil || ref.Path == "" {
+			return ""
+		}
+		raw, err := os.ReadFile(filepath.Join(attachDir, ref.Path))
+		if err != nil {
+			return ""
+		}
+		plain, err := DecryptSignalDesktopAttachment(raw, ref.LocalKey)
+		if err != nil {
+			return ""
+		}
+		saved, err := ms.SaveBytes(plain, "", "avatar.jpg")
+		if err != nil {
+			return ""
+		}
+		return saved.LocalPath
+	}
 
 	for _, c := range convRows {
 		if c.ID == "" {
 			continue
 		}
+		type sdAvatarRef struct {
+			Path     string `json:"path"`
+			LocalKey string `json:"localKey"`
+		}
 		var cMeta struct {
-			GroupID string `json:"groupId"`
-			UUID    string `json:"uuid"`
-			E164    string `json:"e164"`
-			Name    string `json:"name"`
+			GroupID       string       `json:"groupId"`
+			UUID          string       `json:"uuid"`
+			E164          string       `json:"e164"`
+			Name          string       `json:"name"`
+			Avatar        *sdAvatarRef `json:"avatar"`
+			ProfileAvatar *sdAvatarRef `json:"profileAvatar"`
 		}
 		if c.JSON != "" {
 			_ = json.Unmarshal([]byte(c.JSON), &cMeta)
+		}
+
+		avatarRef := cMeta.ProfileAvatar
+		if avatarRef == nil || avatarRef.Path == "" {
+			avatarRef = cMeta.Avatar
+		}
+		var avatarPath string
+		if avatarRef != nil && avatarRef.Path != "" {
+			avatarPath = importAvatar((*struct {
+				Path     string `json:"path"`
+				LocalKey string `json:"localKey"`
+			})(avatarRef))
 		}
 
 		if c.Type == "group" {
@@ -256,10 +297,11 @@ func ImportDesktop(ctx context.Context, st *store.Store, ms *media.Store, opts O
 			report.Conversations++
 			if !opts.DryRun {
 				_, _ = st.UpsertConversation(ctx, store.Conversation{
-					ID:        gid,
-					Type:      "group",
-					Title:     firstNonEmpty(c.Name, cMeta.Name),
-					UpdatedAt: c.ActiveAt,
+					ID:         gid,
+					Type:       "group",
+					Title:      firstNonEmpty(c.Name, cMeta.Name),
+					AvatarPath: avatarPath,
+					UpdatedAt:  c.ActiveAt,
 				})
 			}
 		} else {
@@ -283,6 +325,7 @@ func ImportDesktop(ctx context.Context, st *store.Store, ms *media.Store, opts O
 					PhoneNumber: e164,
 					ContactName: firstNonEmpty(c.Name, cMeta.Name),
 					ProfileName: profName,
+					AvatarPath:  avatarPath,
 					UpdatedAt:   c.ActiveAt,
 				})
 				if err == nil {
@@ -294,10 +337,11 @@ func ImportDesktop(ctx context.Context, st *store.Store, ms *media.Store, opts O
 						title = "Note to Self"
 					}
 					_, _ = st.UpsertConversation(ctx, store.Conversation{
-						ID:        contact.ID,
-						Type:      cType,
-						Title:     title,
-						UpdatedAt: c.ActiveAt,
+						ID:         contact.ID,
+						Type:       cType,
+						Title:      title,
+						AvatarPath: avatarPath,
+						UpdatedAt:  c.ActiveAt,
 					})
 				}
 			}
@@ -376,7 +420,6 @@ func ImportDesktop(ctx context.Context, st *store.Store, ms *media.Store, opts O
 		selfID = self.ID
 	}
 
-	attachDir := filepath.Join(signalDir, "attachments.noindex")
 	for _, m := range msgRows {
 		targetConvID, ok := convIDMap[m.ConversationID]
 		if !ok || targetConvID == "" {

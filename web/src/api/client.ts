@@ -162,6 +162,12 @@ export const api = {
   attachmentUrl: (id: string, download = false) =>
     `/api/v1/attachments/${encodeURIComponent(id)}${download ? '?download=1' : ''}`,
 
+  conversationAvatarUrl: (id: string) =>
+    `/api/v1/avatars/conversations/${encodeURIComponent(id)}`,
+
+  contactAvatarUrl: (id: string) =>
+    `/api/v1/avatars/contacts/${encodeURIComponent(id)}`,
+
   listContacts: () => request<{ contacts: Contact[] }>('/api/v1/contacts'),
 
   getEventsSince: (since: number, limit = 500) =>

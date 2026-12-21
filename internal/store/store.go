@@ -307,6 +307,7 @@ func (s *Store) UpsertContact(ctx context.Context, c Contact) (Contact, error) {
 	if err := tx.Commit(); err != nil {
 		return Contact{}, err
 	}
+	merged.HasAvatar = merged.AvatarPath != ""
 	return merged, nil
 }
 
@@ -381,6 +382,7 @@ func getContactTx(ctx context.Context, tx *sql.Tx, query string, arg any) (*Cont
 		return nil, err
 	}
 	c.IsSelf = isSelf == 1
+	c.HasAvatar = c.AvatarPath != ""
 	return &c, nil
 }
 
@@ -402,6 +404,7 @@ func (s *Store) GetContact(ctx context.Context, identifier string) (Contact, err
 		return Contact{}, err
 	}
 	c.IsSelf = isSelf == 1
+	c.HasAvatar = c.AvatarPath != ""
 	return c, nil
 }
 
@@ -423,6 +426,7 @@ func (s *Store) GetSelfContact(ctx context.Context) (Contact, error) {
 		return Contact{}, err
 	}
 	c.IsSelf = isSelf == 1
+	c.HasAvatar = c.AvatarPath != ""
 	return c, nil
 }
 
@@ -445,9 +449,22 @@ func (s *Store) ListContacts(ctx context.Context) ([]Contact, error) {
 			return nil, err
 		}
 		c.IsSelf = isSelf == 1
+		c.HasAvatar = c.AvatarPath != ""
 		out = append(out, c)
 	}
 	return out, rows.Err()
+}
+
+func (s *Store) SetContactAvatar(ctx context.Context, contactID, avatarPath string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE contacts SET avatar_path = ?, updated_at = ? WHERE id = ?`,
+		nullableString(avatarPath), time.Now().UnixMilli(), contactID)
+	return err
+}
+
+func (s *Store) SetConversationAvatar(ctx context.Context, convID, avatarPath string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE conversations SET avatar_path = ?, updated_at = ? WHERE id = ?`,
+		nullableString(avatarPath), time.Now().UnixMilli(), convID)
+	return err
 }
 
 // --- Conversations & Groups ---
@@ -491,7 +508,7 @@ func (s *Store) GetConversation(ctx context.Context, id string) (Conversation, e
 				WHEN ct.phone_number IS NOT NULL THEN ct.phone_number
 				ELSE c.id
 			END AS resolved_title,
-			COALESCE(c.avatar_path, ct.avatar_path, ''),
+			COALESCE(NULLIF(c.avatar_path, ''), NULLIF(ct.avatar_path, ''), ''),
 			COALESCE(c.last_message_id, 0),
 			c.last_message_ts,
 			COALESCE(m.body, ''),
@@ -537,7 +554,7 @@ func (s *Store) ListConversations(ctx context.Context, search string, includeArc
 				WHEN ct.phone_number IS NOT NULL THEN ct.phone_number
 				ELSE c.id
 			END AS resolved_title,
-			COALESCE(c.avatar_path, ct.avatar_path, ''),
+			COALESCE(NULLIF(c.avatar_path, ''), NULLIF(ct.avatar_path, ''), ''),
 			COALESCE(c.last_message_id, 0),
 			c.last_message_ts,
 			COALESCE(m.body, ''),
@@ -589,6 +606,7 @@ func scanConversation(r rowScanner) (Conversation, error) {
 	if err != nil {
 		return Conversation{}, err
 	}
+	c.HasAvatar = c.AvatarPath != ""
 	c.LastMessageOut = lastOut == 1
 	c.Muted = muted == 1
 	c.Archived = archived == 1
@@ -639,6 +657,7 @@ func (s *Store) ListGroupMembers(ctx context.Context, conversationID string) ([]
 			return nil, err
 		}
 		c.IsSelf = isSelf == 1
+		c.HasAvatar = c.AvatarPath != ""
 		out = append(out, c)
 	}
 	return out, rows.Err()
@@ -738,6 +757,7 @@ func (s *Store) GetMessage(ctx context.Context, id int64) (Message, error) {
 		SELECT
 			m.id, m.conversation_id, m.signal_timestamp, m.sender_id,
 			COALESCE(NULLIF(ct.contact_name,''), NULLIF(ct.profile_name,''), ct.phone_number, m.sender_id),
+			CASE WHEN COALESCE(ct.avatar_path,'') != '' THEN 1 ELSE 0 END,
 			m.is_outgoing, m.body,
 			m.quote_timestamp, COALESCE(m.quote_author_id,''), COALESCE(m.quote_body,''),
 			m.delivery_status, m.is_deleted, m.expires_in_seconds, COALESCE(m.client_id,''), m.created_at
@@ -811,6 +831,7 @@ func (s *Store) ListMessages(ctx context.Context, convID string, beforeTS int64,
 			SELECT
 				m.id, m.conversation_id, m.signal_timestamp, m.sender_id,
 				COALESCE(NULLIF(ct.contact_name,''), NULLIF(ct.profile_name,''), ct.phone_number, m.sender_id),
+				CASE WHEN COALESCE(ct.avatar_path,'') != '' THEN 1 ELSE 0 END,
 				m.is_outgoing, m.body,
 				m.quote_timestamp, COALESCE(m.quote_author_id,''), COALESCE(m.quote_body,''),
 				m.delivery_status, m.is_deleted, m.expires_in_seconds, COALESCE(m.client_id,''), m.created_at
@@ -825,6 +846,7 @@ func (s *Store) ListMessages(ctx context.Context, convID string, beforeTS int64,
 			SELECT
 				m.id, m.conversation_id, m.signal_timestamp, m.sender_id,
 				COALESCE(NULLIF(ct.contact_name,''), NULLIF(ct.profile_name,''), ct.phone_number, m.sender_id),
+				CASE WHEN COALESCE(ct.avatar_path,'') != '' THEN 1 ELSE 0 END,
 				m.is_outgoing, m.body,
 				m.quote_timestamp, COALESCE(m.quote_author_id,''), COALESCE(m.quote_body,''),
 				m.delivery_status, m.is_deleted, m.expires_in_seconds, COALESCE(m.client_id,''), m.created_at
@@ -871,10 +893,10 @@ func (s *Store) ListMessages(ctx context.Context, convID string, beforeTS int64,
 
 func scanMessage(r rowScanner) (Message, error) {
 	var m Message
-	var isOut, isDel int
+	var senderHasAvatar, isOut, isDel int
 	var quoteTS sql.NullInt64
 	err := r.Scan(
-		&m.ID, &m.ConversationID, &m.SignalTimestamp, &m.SenderID, &m.SenderName,
+		&m.ID, &m.ConversationID, &m.SignalTimestamp, &m.SenderID, &m.SenderName, &senderHasAvatar,
 		&isOut, &m.Body,
 		&quoteTS, &m.QuoteAuthorID, &m.QuoteBody,
 		&m.DeliveryStatus, &isDel, &m.ExpiresInSeconds, &m.ClientID, &m.CreatedAt,
@@ -885,6 +907,7 @@ func scanMessage(r rowScanner) (Message, error) {
 	if err != nil {
 		return Message{}, err
 	}
+	m.SenderHasAvatar = senderHasAvatar == 1
 	m.IsOutgoing = isOut == 1
 	m.IsDeleted = isDel == 1
 	if quoteTS.Valid {

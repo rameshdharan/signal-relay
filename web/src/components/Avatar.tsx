@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { Bookmark, Users } from 'lucide-react';
 
 const PALETTE = [
@@ -33,10 +34,17 @@ interface AvatarProps {
   id: string;
   name: string;
   type?: 'direct' | 'group' | 'note_to_self';
+  avatarUrl?: string;
   size?: 'sm' | 'md' | 'lg';
 }
 
-export function Avatar({ id, name, type = 'direct', size = 'md' }: AvatarProps) {
+export function Avatar({ id, name, type = 'direct', avatarUrl, size = 'md' }: AvatarProps) {
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [avatarUrl]);
+
   const dims =
     size === 'sm'
       ? 'h-8 w-8 text-xs'
@@ -50,6 +58,20 @@ export function Avatar({ id, name, type = 'direct', size = 'md' }: AvatarProps) 
         className={`${dims} flex shrink-0 items-center justify-center rounded-full bg-blue-600/20 text-blue-400 ring-1 ring-blue-500/30`}
       >
         <Bookmark className="h-4 w-4" />
+      </div>
+    );
+  }
+
+  if (avatarUrl && !failed) {
+    return (
+      <div className={`${dims} shrink-0 overflow-hidden rounded-full bg-slate-800 select-none`}>
+        <img
+          src={avatarUrl}
+          alt={name}
+          loading="lazy"
+          onError={() => setFailed(true)}
+          className="h-full w-full object-cover"
+        />
       </div>
     );
   }

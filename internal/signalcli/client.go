@@ -34,6 +34,7 @@ type RPC interface {
 	SendTyping(ctx context.Context, params TypingParams) error
 	RemoteDelete(ctx context.Context, params RemoteDeleteParams) error
 	GetAttachment(ctx context.Context, id, recipient, groupID string) ([]byte, error)
+	GetAvatar(ctx context.Context, contact, profile, groupID string) ([]byte, error)
 }
 
 type Client struct {
@@ -517,4 +518,42 @@ func (c *Client) GetAttachment(ctx context.Context, id, recipient, groupID strin
 		b64 = obj.Data
 	}
 	return base64.StdEncoding.DecodeString(strings.TrimSpace(b64))
+}
+
+func (c *Client) GetAvatar(ctx context.Context, contact, profile, groupID string) ([]byte, error) {
+	params := c.accountParams(map[string]any{})
+	switch {
+	case groupID != "":
+		params["groupId"] = groupID
+	case profile != "":
+		params["profile"] = profile
+	case contact != "":
+		params["contact"] = contact
+	default:
+		return nil, errors.New("getAvatar requires contact, profile, or groupId")
+	}
+
+	var raw json.RawMessage
+	if err := c.call(ctx, "getAvatar", params, &raw); err != nil {
+		return nil, err
+	}
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil, nil
+	}
+
+	var b64 string
+	if err := json.Unmarshal(raw, &b64); err != nil {
+		var obj struct {
+			Data string `json:"data"`
+		}
+		if err2 := json.Unmarshal(raw, &obj); err2 != nil {
+			return nil, fmt.Errorf("unexpected getAvatar response: %w", err)
+		}
+		b64 = obj.Data
+	}
+	b64 = strings.TrimSpace(b64)
+	if b64 == "" {
+		return nil, nil
+	}
+	return base64.StdEncoding.DecodeString(b64)
 }
