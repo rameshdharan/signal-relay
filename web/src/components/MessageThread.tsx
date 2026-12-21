@@ -377,7 +377,7 @@ export function MessageThread({
           onClick={() => setLightboxAtt(null)}
           className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/90 p-4 backdrop-blur-sm"
         >
-          <div className="absolute top-4 right-4 flex items-center gap-2">
+          <div className="absolute top-[calc(1rem+env(safe-area-inset-top,0px))] right-4 flex items-center gap-2">
             <a
               href={api.attachmentUrl(lightboxAtt.id, true)}
               download={lightboxAtt.filename}
