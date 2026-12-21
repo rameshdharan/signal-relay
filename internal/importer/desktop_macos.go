@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -27,15 +28,17 @@ import (
 )
 
 const (
-	osCryptSalt       = "saltysalt"
-	osCryptIterations = 1003
-	osCryptKeyLen     = 16
-	osCryptIV         = "                " // 16 ASCII spaces
+	osCryptSalt            = "saltysalt"
+	osCryptMacIterations   = 1003
+	osCryptLinuxIterations = 1
+	osCryptKeyLen          = 16
+	osCryptIV              = "                " // 16 ASCII spaces
 )
 
 type Options struct {
-	SignalDir string
-	DryRun    bool
+	SignalDir    string
+	DryRun       bool
+	SQLCipherKey string
 	// Optional overrides for testing
 	KeychainSecret string
 	SQLCipherBin   string
@@ -51,26 +54,39 @@ type Report struct {
 }
 
 func DefaultSignalDesktopDir() string {
+	if cfgDir, err := os.UserConfigDir(); err == nil && cfgDir != "" {
+		return filepath.Join(cfgDir, "Signal")
+	}
 	home, _ := os.UserHomeDir()
-	return filepath.Join(home, "Library", "Application Support", "Signal")
+	return filepath.Join(home, ".config", "Signal")
 }
 
 // UnwrapOSCryptKey decrypts Electron/Chromium safeStorage v10 encryptedKey (hex-encoded)
-// using macOS Keychain secret ("Signal Safe Storage").
+// using macOS Keychain secret ("Signal Safe Storage", 1003 PBKDF2 iterations).
 func UnwrapOSCryptKey(encryptedHex string, keychainSecret string) (string, error) {
+	return unwrapCBCEncryptedKey(encryptedHex, keychainSecret, osCryptMacIterations)
+}
+
+// UnwrapLinuxOSCryptKey decrypts Electron/Chromium safeStorage v10/v11 encryptedKey (hex-encoded)
+// on Linux (1 PBKDF2 iteration; v10 uses "peanuts", v11 uses GNOME Keyring / KWallet secret).
+func UnwrapLinuxOSCryptKey(encryptedHex string, keyringSecret string) (string, error) {
+	return unwrapCBCEncryptedKey(encryptedHex, keyringSecret, osCryptLinuxIterations)
+}
+
+func unwrapCBCEncryptedKey(encryptedHex string, secret string, iterations int) (string, error) {
 	raw, err := hex.DecodeString(strings.TrimSpace(encryptedHex))
 	if err != nil {
 		return "", fmt.Errorf("hex decode encryptedKey: %w", err)
 	}
-	if len(raw) < 3+aes.BlockSize || string(raw[:3]) != "v10" {
-		return "", errors.New("unsupported encryptedKey format (expected v10 prefix)")
+	if len(raw) < 3+aes.BlockSize || (string(raw[:3]) != "v10" && string(raw[:3]) != "v11") {
+		return "", errors.New("unsupported encryptedKey format (expected v10 or v11 prefix)")
 	}
 	ciphertext := raw[3:]
 	if len(ciphertext)%aes.BlockSize != 0 {
 		return "", errors.New("encryptedKey ciphertext is not block-aligned")
 	}
 
-	derivedKey := pbkdf2.Key([]byte(keychainSecret), []byte(osCryptSalt), osCryptIterations, osCryptKeyLen, sha1.New)
+	derivedKey := pbkdf2.Key([]byte(secret), []byte(osCryptSalt), iterations, osCryptKeyLen, sha1.New)
 	block, err := aes.NewCipher(derivedKey)
 	if err != nil {
 		return "", err
@@ -80,9 +96,36 @@ func UnwrapOSCryptKey(encryptedHex string, keychainSecret string) (string, error
 
 	unpadded, err := pkcs7Unpad(plain, aes.BlockSize)
 	if err != nil {
-		return "", fmt.Errorf("unpad OSCrypt key (wrong Keychain secret?): %w", err)
+		return "", fmt.Errorf("unpad OSCrypt key (wrong keychain/keyring secret?): %w", err)
 	}
 	return strings.TrimSpace(string(unpadded)), nil
+}
+
+// UnwrapWindowsOSCryptKey decrypts Electron/Chromium safeStorage v10 AES-256-GCM encryptedKey (hex-encoded)
+// using the 32-byte master key unwrapped via Windows DPAPI from Local State.
+func UnwrapWindowsOSCryptKey(encryptedHex string, masterKey []byte) (string, error) {
+	raw, err := hex.DecodeString(strings.TrimSpace(encryptedHex))
+	if err != nil {
+		return "", fmt.Errorf("hex decode encryptedKey: %w", err)
+	}
+	if len(raw) < 3+12+16 || string(raw[:3]) != "v10" {
+		return "", errors.New("unsupported Windows encryptedKey format (expected v10 AES-256-GCM)")
+	}
+	block, err := aes.NewCipher(masterKey)
+	if err != nil {
+		return "", err
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return "", err
+	}
+	nonce := raw[3 : 3+gcm.NonceSize()]
+	ciphertext := raw[3+gcm.NonceSize():]
+	plain, err := gcm.Open(nil, nonce, ciphertext, nil)
+	if err != nil {
+		return "", fmt.Errorf("decrypt Windows OSCrypt key: %w", err)
+	}
+	return strings.TrimSpace(string(plain)), nil
 }
 
 // DecryptSignalDesktopAttachment decrypts Signal Desktop's localKey-encrypted attachment blob:
@@ -171,21 +214,17 @@ func ImportDesktop(ctx context.Context, st *store.Store, ms *media.Store, opts O
 		return nil, fmt.Errorf("parse Signal Desktop config.json: %w", err)
 	}
 
-	sqlKey := strings.TrimSpace(sdCfg.Key)
+	sqlKey := strings.TrimSpace(opts.SQLCipherKey)
+	if sqlKey == "" {
+		sqlKey = strings.TrimSpace(sdCfg.Key)
+	}
 	if sqlKey == "" {
 		if sdCfg.EncryptedKey == "" {
 			return nil, errors.New("Signal Desktop config.json contains neither 'key' nor 'encryptedKey'")
 		}
-		secret := opts.KeychainSecret
-		if secret == "" {
-			secret, err = readMacKeychainSecret(ctx)
-			if err != nil {
-				return nil, fmt.Errorf("read macOS Keychain 'Signal Safe Storage': %w", err)
-			}
-		}
-		sqlKey, err = UnwrapOSCryptKey(sdCfg.EncryptedKey, secret)
+		sqlKey, err = unwrapDesktopSQLCipherKey(ctx, signalDir, sdCfg.EncryptedKey, opts.KeychainSecret)
 		if err != nil {
-			return nil, fmt.Errorf("unwrap Signal Desktop SQLCipher key: %w", err)
+			return nil, fmt.Errorf("unwrap Signal Desktop SQLCipher key (you can also pass --sqlcipher-key): %w", err)
 		}
 	}
 
@@ -697,6 +736,53 @@ func buildReactionsQuery(cols map[string]bool) string {
 	return "SELECT\n\t" + strings.Join(selects, ",\n\t") + "\nFROM reactions;"
 }
 
+func unwrapDesktopSQLCipherKey(ctx context.Context, signalDir, encryptedHex, secretOverride string) (string, error) {
+	switch runtime.GOOS {
+	case "darwin":
+		secret := secretOverride
+		if secret == "" {
+			var err error
+			secret, err = readMacKeychainSecret(ctx)
+			if err != nil {
+				return "", fmt.Errorf("read macOS Keychain 'Signal Safe Storage': %w", err)
+			}
+		}
+		return UnwrapOSCryptKey(encryptedHex, secret)
+
+	case "linux":
+		raw, err := hex.DecodeString(strings.TrimSpace(encryptedHex))
+		if err != nil {
+			return "", fmt.Errorf("hex decode encryptedKey: %w", err)
+		}
+		prefix := ""
+		if len(raw) >= 3 {
+			prefix = string(raw[:3])
+		}
+		secret := secretOverride
+		if secret == "" {
+			if prefix == "v10" {
+				secret = "peanuts"
+			} else {
+				secret, err = readLinuxKeyringSecret(ctx)
+				if err != nil {
+					return "", fmt.Errorf("read Linux keyring secret (install libsecret-tools or pass --sqlcipher-key): %w", err)
+				}
+			}
+		}
+		return UnwrapLinuxOSCryptKey(encryptedHex, secret)
+
+	case "windows":
+		masterKey, err := readWindowsMasterKey(ctx, signalDir)
+		if err != nil {
+			return "", err
+		}
+		return UnwrapWindowsOSCryptKey(encryptedHex, masterKey)
+
+	default:
+		return "", fmt.Errorf("automatic Signal Desktop key unwrapping is not supported on %s; pass --sqlcipher-key", runtime.GOOS)
+	}
+}
+
 func readMacKeychainSecret(ctx context.Context) (string, error) {
 	cmd := exec.CommandContext(ctx, "security", "find-generic-password", "-ws", "Signal Safe Storage")
 	out, err := cmd.Output()
@@ -704,6 +790,49 @@ func readMacKeychainSecret(ctx context.Context) (string, error) {
 		return "", err
 	}
 	return strings.TrimSpace(string(out)), nil
+}
+
+func readLinuxKeyringSecret(ctx context.Context) (string, error) {
+	// Electron safeStorage stores the secret under application=Signal in GNOME Keyring / Secret Service.
+	for _, args := range [][]string{
+		{"lookup", "application", "Signal"},
+		{"lookup", "service", "Signal Safe Storage"},
+	} {
+		cmd := exec.CommandContext(ctx, "secret-tool", args...)
+		if out, err := cmd.Output(); err == nil {
+			if s := strings.TrimSpace(string(out)); s != "" {
+				return s, nil
+			}
+		}
+	}
+	return "", errors.New("could not find 'Signal' secret via secret-tool")
+}
+
+func readWindowsMasterKey(ctx context.Context, signalDir string) ([]byte, error) {
+	lsBytes, err := os.ReadFile(filepath.Join(signalDir, "Local State"))
+	if err != nil {
+		return nil, fmt.Errorf("read Signal Desktop Local State: %w", err)
+	}
+	var ls struct {
+		OSCrypt struct {
+			EncryptedKey string `json:"encrypted_key"`
+		} `json:"os_crypt"`
+	}
+	if err := json.Unmarshal(lsBytes, &ls); err != nil || ls.OSCrypt.EncryptedKey == "" {
+		return nil, errors.New("Local State missing os_crypt.encrypted_key")
+	}
+	raw, err := base64.StdEncoding.DecodeString(ls.OSCrypt.EncryptedKey)
+	if err != nil || len(raw) <= 5 || string(raw[:5]) != "DPAPI" {
+		return nil, errors.New("unexpected Local State encrypted_key format (expected DPAPI prefix)")
+	}
+	dpapiB64 := base64.StdEncoding.EncodeToString(raw[5:])
+	psScript := fmt.Sprintf(`Add-Type -AssemblyName System.Security; $b=[Convert]::FromBase64String('%s'); $p=[System.Security.Cryptography.ProtectedData]::Unprotect($b,$null,[System.Security.Cryptography.DataProtectionScope]::CurrentUser); [Convert]::ToBase64String($p)`, dpapiB64)
+	cmd := exec.CommandContext(ctx, "powershell", "-NoProfile", "-NonInteractive", "-Command", psScript)
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("DPAPI unprotect failed: %w", err)
+	}
+	return base64.StdEncoding.DecodeString(strings.TrimSpace(string(out)))
 }
 
 func runSQLCipherJSON(ctx context.Context, bin, dbPath, hexKey, query string, dst any) error {

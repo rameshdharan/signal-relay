@@ -8,8 +8,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sync"
-	"syscall"
 	"time"
 )
 
@@ -17,6 +17,7 @@ type SupervisorConfig struct {
 	Binary           string
 	ConfigDir        string
 	SocketPath       string
+	TCPAddr          string
 	SendReadReceipts bool
 }
 
@@ -84,23 +85,30 @@ func (s *Supervisor) run(ctx context.Context) {
 			return
 		}
 
-		if err := os.MkdirAll(filepath.Dir(s.cfg.SocketPath), 0o700); err != nil {
-			s.setState(false, err.Error())
-			s.logger.Error("create signal-cli socket dir", "err", err)
-			if !sleepCtx(ctx, backoff) {
-				return
+		useTCP := s.cfg.TCPAddr != ""
+		if !useTCP {
+			if err := os.MkdirAll(filepath.Dir(s.cfg.SocketPath), 0o700); err != nil {
+				s.setState(false, err.Error())
+				s.logger.Error("create signal-cli socket dir", "err", err)
+				if !sleepCtx(ctx, backoff) {
+					return
+				}
+				backoff = min(backoff*2, maxBackoff)
+				continue
 			}
-			backoff = min(backoff*2, maxBackoff)
-			continue
+			_ = os.Remove(s.cfg.SocketPath)
 		}
-		_ = os.Remove(s.cfg.SocketPath)
 
 		args := make([]string, 0, 8)
 		if s.cfg.ConfigDir != "" {
 			args = append(args, "--config", s.cfg.ConfigDir)
 		}
 		// Run in multi-account daemon mode so unlinked bootstrap (startLink/finishLink) works without restart.
-		args = append(args, "daemon", "--socket", s.cfg.SocketPath, "--no-receive-stdout")
+		if useTCP {
+			args = append(args, "daemon", "--tcp", s.cfg.TCPAddr, "--no-receive-stdout")
+		} else {
+			args = append(args, "daemon", "--socket", s.cfg.SocketPath, "--no-receive-stdout")
+		}
 		if s.cfg.SendReadReceipts {
 			args = append(args, "--send-read-receipts")
 		}
@@ -126,7 +134,11 @@ func (s *Supervisor) run(ctx context.Context) {
 		s.lastErr = ""
 		s.mu.Unlock()
 
-		s.logger.Info("started signal-cli daemon", "pid", cmd.Process.Pid, "socket", s.cfg.SocketPath)
+		endpoint := s.cfg.SocketPath
+		if useTCP {
+			endpoint = s.cfg.TCPAddr
+		}
+		s.logger.Info("started signal-cli daemon", "pid", cmd.Process.Pid, "endpoint", endpoint)
 
 		go s.streamLogs("stderr", stderr)
 		go s.streamLogs("stdout", stdout)
@@ -138,14 +150,21 @@ func (s *Supervisor) run(ctx context.Context) {
 
 		select {
 		case <-ctx.Done():
-			_ = cmd.Process.Signal(syscall.SIGINT)
-			select {
-			case <-waitCh:
-			case <-time.After(5 * time.Second):
+			if runtime.GOOS == "windows" {
 				_ = cmd.Process.Kill()
 				<-waitCh
+			} else {
+				_ = cmd.Process.Signal(os.Interrupt)
+				select {
+				case <-waitCh:
+				case <-time.After(5 * time.Second):
+					_ = cmd.Process.Kill()
+					<-waitCh
+				}
 			}
-			_ = os.Remove(s.cfg.SocketPath)
+			if !useTCP && s.cfg.SocketPath != "" {
+				_ = os.Remove(s.cfg.SocketPath)
+			}
 			s.setState(false, "")
 			return
 

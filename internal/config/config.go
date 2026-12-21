@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 
@@ -209,6 +210,10 @@ func (c *Config) applyDefaults() {
 	}
 	if c.SignalCLI.SocketPath != "" {
 		c.SignalCLI.SocketPath = expandHome(c.SignalCLI.SocketPath)
+	}
+	// On Windows, signal-cli daemon uses TCP loopback rather than Unix domain sockets.
+	if runtime.GOOS == "windows" && c.SignalCLI.TCPAddr == "" && c.SignalCLI.SocketPath == "" {
+		c.SignalCLI.TCPAddr = "127.0.0.1:7583"
 	}
 	if c.Push.Subject == "" {
 		c.Push.Subject = DefaultPushSubject

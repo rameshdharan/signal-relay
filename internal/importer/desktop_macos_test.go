@@ -50,6 +50,27 @@ func TestUnwrapOSCryptKey(t *testing.T) {
 	if _, err := UnwrapOSCryptKey(encryptedHex, "wrong-secret"); err == nil {
 		t.Fatalf("expected error with wrong keychain secret")
 	}
+
+	// Linux v10/v11 (1 PBKDF2 iteration)
+	linuxKey := pbkdf2.Key([]byte("peanuts"), []byte("saltysalt"), 1, 16, sha1.New)
+	lBlock, _ := aes.NewCipher(linuxKey)
+	lCT := make([]byte, len(padded))
+	cipher.NewCBCEncrypter(lBlock, []byte("                ")).CryptBlocks(lCT, padded)
+	linuxHex := hex.EncodeToString(append([]byte("v10"), lCT...))
+	if gotLinux, err := UnwrapLinuxOSCryptKey(linuxHex, "peanuts"); err != nil || gotLinux != expectedSQLKey {
+		t.Fatalf("UnwrapLinuxOSCryptKey failed: got=%q err=%v", gotLinux, err)
+	}
+
+	// Windows v10 AES-256-GCM
+	winMaster := bytes.Repeat([]byte{0x42}, 32)
+	wBlock, _ := aes.NewCipher(winMaster)
+	gcm, _ := cipher.NewGCM(wBlock)
+	nonce := bytes.Repeat([]byte{0x07}, gcm.NonceSize())
+	wSealed := gcm.Seal(nil, nonce, []byte(expectedSQLKey), nil)
+	winBlob := append(append([]byte("v10"), nonce...), wSealed...)
+	if gotWin, err := UnwrapWindowsOSCryptKey(hex.EncodeToString(winBlob), winMaster); err != nil || gotWin != expectedSQLKey {
+		t.Fatalf("UnwrapWindowsOSCryptKey failed: got=%q err=%v", gotWin, err)
+	}
 }
 
 func TestDecryptSignalDesktopAttachment(t *testing.T) {

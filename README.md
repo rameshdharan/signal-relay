@@ -1,8 +1,8 @@
 # SignalRelay
 
-**SignalRelay** is a self-hosted, BlueBubbles-style Signal messaging bridge and Progressive Web App (PWA) for macOS.
+**SignalRelay** is a self-hosted, BlueBubbles-style Signal messaging bridge and Progressive Web App (PWA) for **macOS, Linux, and Windows**.
 
-It runs as a single Go binary on an always-on macOS host alongside Signal Desktop, connects to a local `signal-cli` JSON-RPC daemon registered as a linked device, persists full chat/media state in a local pure-Go SQLite database, and serves an installable React + TypeScript PWA with real-time WebSocket sync and VAPID Web Push notifications.
+It runs as a single zero-CGO Go binary on an always-on host alongside Signal Desktop, connects to a local `signal-cli` JSON-RPC daemon registered as a linked device, persists full chat/media state in a local pure-Go SQLite database, and serves an installable React + TypeScript PWA with real-time WebSocket sync and VAPID Web Push notifications.
 
 ## Screenshots
 
@@ -26,21 +26,19 @@ It runs as a single Go binary on an always-on macOS host alongside Signal Deskto
 
 ## Features
 
-- **Single macOS Binary**: Go server (`CGO_ENABLED=0`) embedding the compiled Vite React PWA and pure-Go SQLite (`modernc.org/sqlite`, WAL mode).
-- **Coexists with Signal Desktop**: Uses 1 of Signal's 5 linked-device slots via `signal-cli` JSON-RPC daemon; messages, read states, reactions, and deletes stay synchronized across your phone, Signal Desktop, and the PWA.
+- **Single Cross-Platform Binary**: Zero-CGO Go server (`CGO_ENABLED=0`) for macOS, Linux, and Windows embedding the compiled Vite React PWA and pure-Go SQLite (`modernc.org/sqlite`, WAL mode).
+- **Coexists with Signal Desktop**: Uses 1 of Signal's 5 linked-device slots via `signal-cli` JSON-RPC daemon (Unix socket on macOS/Linux, TCP loopback `127.0.0.1:7583` on Windows); messages, read states, reactions, and deletes stay synchronized across your phone, Signal Desktop, and the PWA.
 - **In-Browser QR Linking**: Built-in Setup Wizard links `signal-cli` via QR code directly from the web UI (`startLink` / `finishLink`).
-- **Full Messaging UX**: 1:1 chats, group chats, Note to Self, contact & group avatars, Light/Dark/System themes, inline reply quotes, emoji reactions, delivery & read receipts, typing indicators, remote delete, image/video lightbox, voice note recording (`MediaRecorder`), file uploads with HTTP Range streaming (`206 Partial Content`).
+- **Full Messaging UX**: 1:1 chats, group chats, Note to Self, contact & group avatars, Light/Dark/System themes, `@`-mention autocomplete, oEmbed/OpenGraph link preview completion & expansion, inline reply quotes, emoji reactions, delivery & read receipts, typing indicators, remote delete, image/video lightbox, voice note recording (`MediaRecorder`), file uploads with HTTP Range streaming (`206 Partial Content`).
 - **PWA + Encrypted Web Push**: Custom Workbox Service Worker with IndexedDB offline cache, RFC 8291 VAPID Web Push notifications, and an optional *"Hide message preview in notifications"* privacy mode.
-- **Optional macOS Signal Desktop History Importer**: `signal-relay import-desktop` unwraps Signal Desktop's SQLCipher database via macOS Keychain (`"Signal Safe Storage"`) in read-only temp copies and idempotently imports existing conversations, messages, reactions, and encrypted attachments.
+- **Optional Signal Desktop History Importer**: `signal-relay import-desktop` unwraps Signal Desktop's SQLCipher database (via macOS Keychain, Linux `secret-tool`/Keyring, Windows DPAPI, or `--sqlcipher-key`) in read-only temp copies and idempotently imports existing conversations, messages, reactions, avatars, and encrypted attachments.
 - **Security First**: Binds to `127.0.0.1:8443` by default, Argon2id password hashing, per-IP login rate limiting, `HttpOnly; Secure; SameSite=Strict` session cookies, strict `Origin` checks, and revocable per-device sessions.
 
-## Prerequisites (macOS)
+## Prerequisites
 
-```bash
-brew install go node signal-cli
-# Optional, only required for `signal-relay import-desktop`:
-brew install sqlcipher
-```
+- **macOS**: `brew install go node signal-cli` (optional for history import: `brew install sqlcipher`)
+- **Linux**: Install Go, Node.js, and [`signal-cli`](https://github.com/AsamK/signal-cli/releases) in `PATH` (optional for history import: `sqlcipher` + `libsecret-tools`)
+- **Windows**: Install Go, Node.js, and [`signal-cli`](https://github.com/AsamK/signal-cli/releases) in `PATH` (optional for history import: `sqlcipher` in `PATH`)
 
 ## Quick Start
 
@@ -52,20 +50,27 @@ make build
 ./bin/signal-relay init
 ```
 
-`signal-relay init` prompts for an admin password (stored as an Argon2id hash) and writes `~/Library/Application Support/signal-relay/config.yaml`.
+`signal-relay init` prompts for an admin password (stored as an Argon2id hash) and writes `config.yaml` to your platform's config directory:
+- **macOS**: `~/Library/Application Support/signal-relay/config.yaml`
+- **Linux**: `~/.config/signal-relay/config.yaml`
+- **Windows**: `%APPDATA%\signal-relay\config.yaml`
 
-### 2. Run the Server
+### 2. Run as a Background Service
 
-```bash
-./bin/signal-relay serve
-```
+- **macOS (`launchd` LaunchAgent)**:
+  ```bash
+  ./deploy/install-macos.sh
+  ```
+- **Linux (`systemd` user service)**:
+  ```bash
+  ./deploy/install-linux.sh
+  ```
+- **Windows (PowerShell Scheduled Task)**:
+  ```powershell
+  .\deploy\install-windows.ps1
+  ```
 
-Or install as a macOS `launchd` LaunchAgent that starts automatically on login:
-
-```bash
-chmod +x deploy/install-macos.sh
-./deploy/install-macos.sh
-```
+Or run manually on any OS: `./bin/signal-relay serve` (cross-compile all platforms with `make build-all`).
 
 ### 3. Expose Over HTTPS
 

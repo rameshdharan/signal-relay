@@ -34,7 +34,8 @@ func Open(dbPath string) (*Store, error) {
 
 	dsn := dbPath
 	if dbPath != ":memory:" {
-		dsn = fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=foreign_keys(ON)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)", dbPath)
+		// Convert Windows backslashes to forward slashes for SQLite URI compatibility.
+		dsn = fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=foreign_keys(ON)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)", filepath.ToSlash(dbPath))
 	}
 
 	db, err := sql.Open("sqlite", dsn)

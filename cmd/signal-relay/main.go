@@ -69,7 +69,7 @@ func main() {
 }
 
 func printUsage() {
-	fmt.Printf(`SignalRelay %s — Self-hosted Signal bridge & PWA server for macOS
+	fmt.Printf(`SignalRelay %s — Self-hosted Signal bridge & PWA server (macOS, Linux, Windows)
 
 Usage:
   signal-relay <command> [flags]
@@ -78,7 +78,7 @@ Commands:
   init            Initialize configuration and set the admin password
   serve           Run the SignalRelay HTTP/WebSocket server & signal-cli daemon
   link            Link signal-cli to your Signal phone via CLI
-  import-desktop  Import existing history & media from macOS Signal Desktop
+  import-desktop  Import existing history & media from Signal Desktop
   version         Print version information
 `, version)
 }
@@ -192,7 +192,7 @@ func cmdServe(args []string) error {
 		logger.Warn("no admin password configured; run 'signal-relay init' or set SIGNAL_RELAY_PASSWORD")
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	st, err := store.Open(cfg.DBPath())
@@ -245,13 +245,18 @@ func cmdServe(args []string) error {
 			address = cfg.SignalCLI.TCPAddr
 		}
 
-		if cfg.SignalCLI.Mode == "managed" && network == "unix" {
-			supervisor = signalcli.NewSupervisor(signalcli.SupervisorConfig{
+		if cfg.SignalCLI.Mode == "managed" {
+			supCfg := signalcli.SupervisorConfig{
 				Binary:           cfg.SignalCLI.Binary,
 				ConfigDir:        cfg.SignalCLI.ConfigDir,
-				SocketPath:       address,
 				SendReadReceipts: cfg.SignalCLI.SendReadReceipts,
-			}, logger)
+			}
+			if network == "tcp" {
+				supCfg.TCPAddr = address
+			} else {
+				supCfg.SocketPath = address
+			}
+			supervisor = signalcli.NewSupervisor(supCfg, logger)
 			supervisor.Start(ctx)
 			defer supervisor.Stop()
 		}
@@ -352,7 +357,8 @@ func cmdServe(args []string) error {
 func cmdImportDesktop(args []string) error {
 	fs := flag.NewFlagSet("import-desktop", flag.ExitOnError)
 	cfgPath := fs.String("config", config.DefaultConfigPath(), "path to config.yaml")
-	signalDir := fs.String("signal-dir", importer.DefaultSignalDesktopDir(), "path to macOS Signal Desktop data directory")
+	signalDir := fs.String("signal-dir", importer.DefaultSignalDesktopDir(), "path to Signal Desktop data directory")
+	sqlKey := fs.String("sqlcipher-key", "", "optional 64-hex-char SQLCipher key (bypasses OS keychain unwrap)")
 	dryRun := fs.Bool("dry-run", false, "inspect and count items without writing to SignalRelay DB")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -376,8 +382,9 @@ func cmdImportDesktop(args []string) error {
 
 	fmt.Printf("Reading Signal Desktop data from %s (dry_run=%v)...\n", *signalDir, *dryRun)
 	report, err := importer.ImportDesktop(context.Background(), st, ms, importer.Options{
-		SignalDir: *signalDir,
-		DryRun:    *dryRun,
+		SignalDir:    *signalDir,
+		DryRun:       *dryRun,
+		SQLCipherKey: *sqlKey,
 	})
 	if err != nil {
 		return err
