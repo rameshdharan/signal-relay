@@ -52,7 +52,7 @@ export function LoginScreen({ resolvedTheme, onToggleTheme, onLoggedIn }: LoginS
         type="button"
         onClick={onToggleTheme}
         title={resolvedTheme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-        className="absolute top-4 right-4 rounded-xl border border-slate-200 bg-white p-2.5 text-slate-600 shadow-xs transition hover:bg-slate-50 hover:text-slate-900 dark:border-slate-800 dark:bg-[#1b1d24] dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
+        className="absolute top-[calc(1rem+env(safe-area-inset-top,0px))] right-4 rounded-xl border border-slate-200 bg-white p-2.5 text-slate-600 shadow-xs transition hover:bg-slate-50 hover:text-slate-900 dark:border-slate-800 dark:bg-[#1b1d24] dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
       >
         {resolvedTheme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
       </button>

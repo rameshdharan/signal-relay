@@ -110,6 +110,25 @@ export function App() {
     void bootstrap();
   }, [bootstrap]);
 
+  // Adjust root height only when a mobile software keyboard shrinks visualViewport
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const syncViewport = () => {
+      const keyboardOpen = window.innerHeight - vv.height > 120;
+      if (keyboardOpen) {
+        document.documentElement.style.setProperty('--vvh', `${vv.height}px`);
+      } else {
+        document.documentElement.style.removeProperty('--vvh');
+      }
+    };
+    vv.addEventListener('resize', syncViewport);
+    return () => {
+      vv.removeEventListener('resize', syncViewport);
+      document.documentElement.style.removeProperty('--vvh');
+    };
+  }, []);
+
   // WebSocket lifecycle when authenticated & ready
   useEffect(() => {
     if (phase !== 'ready') return;

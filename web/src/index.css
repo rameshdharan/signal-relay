@@ -4,10 +4,26 @@
 
 @layer base {
   html,
-  body,
-  #root {
+  body {
     height: 100%;
-    height: 100dvh;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
+
+  /*
+   * Use fixed inset-0 instead of 100dvh: on iOS standalone PWAs with
+   * viewport-fit=cover + black-translucent status bar, 100dvh is shorter than
+   * the physical screen by env(safe-area-inset-top), leaving a ~59px black gap
+   * at the bottom.
+   */
+  #root {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: var(--vvh, 100%);
     overflow: hidden;
   }
 }
@@ -29,8 +45,8 @@
 }
 
 .safe-bottom {
-  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+  padding-bottom: calc(0.75rem + env(safe-area-inset-bottom, 0px));
 }
 .safe-top {
-  padding-top: max(0.5rem, env(safe-area-inset-top));
+  padding-top: calc(0.75rem + env(safe-area-inset-top, 0px));
 }

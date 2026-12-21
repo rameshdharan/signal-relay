@@ -159,7 +159,7 @@ export function ConversationList({
       </div>
 
       {/* Conversation List */}
-      <div className="flex-1 overflow-y-auto px-2 pb-4">
+      <div className="safe-bottom flex-1 overflow-y-auto px-2">
         {filtered.length === 0 ? (
           <div className="px-4 py-12 text-center text-sm text-slate-500">
             {search ? 'No matching conversations' : 'No conversations yet. Click + to start a chat.'}
