@@ -37,6 +37,7 @@ export function reconcileMessage(existing: Message[], incoming: Message): Messag
         ...incoming,
         attachments: incoming.attachments ?? m.attachments,
         reactions: incoming.reactions ?? m.reactions,
+        previews: incoming.previews ?? m.previews,
       };
     }
     return m;

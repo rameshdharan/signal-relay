@@ -16,7 +16,14 @@ import {
   saveCachedMessages,
 } from './store/idb';
 import { useTheme } from './store/theme';
-import type { Contact, Message, SetupStatus, StagedUpload, TypingEvent } from './types';
+import type {
+  Contact,
+  Message,
+  SetupStatus,
+  StagedLinkPreview,
+  StagedUpload,
+  TypingEvent,
+} from './types';
 import { LoginScreen } from './components/LoginScreen';
 import { SetupWizard } from './components/SetupWizard';
 import { ConversationList } from './components/ConversationList';
@@ -313,12 +320,14 @@ export function App() {
     voiceNote,
     replyTo: replyMsg,
     mentions,
+    preview,
   }: {
     body: string;
     uploads: StagedUpload[];
     voiceNote?: boolean;
     replyTo: Message | null;
     mentions?: Array<{ start: number; length: number; recipient: string }>;
+    preview?: StagedLinkPreview | null;
   }) => {
     if (!selectedConvId) return;
     const clientId = `c-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -362,6 +371,17 @@ export function App() {
         voice_note: voiceNote,
         client_id: clientId,
         mentions,
+        preview: preview
+          ? {
+              staged_id: preview.id,
+              url: preview.url,
+              title: preview.title,
+              description: preview.description,
+              site_name: preview.site_name,
+              author_name: preview.author_name,
+              oembed_type: preview.oembed_type,
+            }
+          : undefined,
       });
       setChatState((prev) => {
         const nextMsgs = reconcileMessage(prev.messagesByConv[selectedConvId] ?? [], persisted);
@@ -383,6 +403,20 @@ export function App() {
       }));
       throw err;
     }
+  };
+
+  const handleExpandPreview = async (msg: Message) => {
+    const updated = await api.expandMessagePreview(msg.id);
+    setChatState((prev) => ({
+      ...prev,
+      messagesByConv: {
+        ...prev.messagesByConv,
+        [msg.conversation_id]: reconcileMessage(
+          prev.messagesByConv[msg.conversation_id] ?? [],
+          updated,
+        ),
+      },
+    }));
   };
 
   const handleReact = async (msg: Message, emoji: string, remove: boolean) => {
@@ -534,6 +568,7 @@ export function App() {
               onReply={setReplyTo}
               onReact={(m, emoji, remove) => void handleReact(m, emoji, remove)}
               onDelete={(m) => void handleDelete(m)}
+              onExpandPreview={handleExpandPreview}
             />
             <Composer
               conversationId={selectedConv.id}

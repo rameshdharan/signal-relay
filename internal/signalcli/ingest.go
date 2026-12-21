@@ -43,13 +43,37 @@ type PushNotifier interface {
 	NotifyIncomingMessage(ctx context.Context, conv store.Conversation, msg store.Message)
 }
 
+// FetchedPreview is the normalized result from an oEmbed / OpenGraph link preview fetch.
+type FetchedPreview struct {
+	URL         string
+	Title       string
+	Description string
+	SiteName    string
+	AuthorName  string
+	OEmbedType  string
+	ImagePath   string
+	ImageWidth  *int
+	ImageHeight *int
+}
+
+// LinkPreviewResolver extracts URLs and fetches oEmbed / OpenGraph previews.
+type LinkPreviewResolver interface {
+	ExtractURL(text string) string
+	Resolve(ctx context.Context, rawURL string) (FetchedPreview, error)
+}
+
 type Ingestor struct {
-	store  *store.Store
-	rpc    RPC
-	media  MediaSaver
-	hub    EventBroadcaster
-	push   PushNotifier
-	logger *slog.Logger
+	store    *store.Store
+	rpc      RPC
+	media    MediaSaver
+	hub      EventBroadcaster
+	push     PushNotifier
+	previews LinkPreviewResolver
+	logger   *slog.Logger
+}
+
+func (in *Ingestor) SetLinkPreviewResolver(r LinkPreviewResolver) {
+	in.previews = r
 }
 
 func NewIngestor(st *store.Store, rpc RPC, media MediaSaver, hub EventBroadcaster, push PushNotifier, logger *slog.Logger) *Ingestor {
@@ -360,6 +384,7 @@ func (in *Ingestor) HandleReceive(ctx context.Context, notif ReceiveNotification
 					Reaction:         sm.Reaction,
 					RemoteDelete:     sm.RemoteDelete,
 					Mentions:         sm.Mentions,
+					Previews:         sm.Previews,
 				}
 				destPhone := sm.DestinationNumber
 				if destPhone == "" && strings.HasPrefix(sm.Destination, "+") {
@@ -601,6 +626,38 @@ func (in *Ingestor) handleDataMessage(
 		}
 	}
 
+	// Save Signal-provided link previews if any
+	if len(dm.Previews) > 0 && len(persisted.Previews) == 0 {
+		for _, pv := range dm.Previews {
+			if pv.URL == "" {
+				continue
+			}
+			var imgPath string
+			var imgW, imgH *int
+			if pv.Image != nil && in.media != nil {
+				if saved, err := in.fetchAndSaveAttachment(ctx, *pv.Image, rpcRecipient, rpcGroupID); err == nil {
+					imgPath = saved.LocalPath
+					imgW = pv.Image.Width
+					imgH = pv.Image.Height
+				}
+			}
+			_ = in.store.AddLinkPreview(ctx, store.LinkPreview{
+				ID:          uuid.NewString(),
+				MessageID:   persisted.ID,
+				URL:         pv.URL,
+				Title:       pv.Title,
+				Description: pv.Description,
+				ImagePath:   imgPath,
+				ImageWidth:  imgW,
+				ImageHeight: imgH,
+				CreatedAt:   ts,
+			})
+		}
+		if refreshed, err := in.store.GetMessage(ctx, persisted.ID); err == nil {
+			persisted = refreshed
+		}
+	}
+
 	// Refresh conversation after message insert
 	if updatedConv, err := in.store.GetConversation(ctx, convID); err == nil {
 		conv = updatedConv
@@ -611,6 +668,39 @@ func (in *Ingestor) handleDataMessage(
 		in.publish(ctx, "conversation.updated", conv)
 		if !isOutgoing && in.push != nil {
 			go in.push.NotifyIncomingMessage(context.Background(), conv, persisted)
+		}
+		// Asynchronously expand link previews for messages containing URLs that didn't include a Signal preview
+		if len(persisted.Previews) == 0 && in.previews != nil && persisted.Body != "" {
+			if linkURL := in.previews.ExtractURL(persisted.Body); linkURL != "" {
+				msgID := persisted.ID
+				go func() {
+					pctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+					defer cancel()
+					fp, err := in.previews.Resolve(pctx, linkURL)
+					if err != nil || (fp.Title == "" && fp.Description == "" && fp.ImagePath == "") {
+						return
+					}
+					if err := in.store.AddLinkPreview(pctx, store.LinkPreview{
+						ID:          uuid.NewString(),
+						MessageID:   msgID,
+						URL:         fp.URL,
+						Title:       fp.Title,
+						Description: fp.Description,
+						SiteName:    fp.SiteName,
+						AuthorName:  fp.AuthorName,
+						OEmbedType:  fp.OEmbedType,
+						ImagePath:   fp.ImagePath,
+						ImageWidth:  fp.ImageWidth,
+						ImageHeight: fp.ImageHeight,
+						CreatedAt:   time.Now().UnixMilli(),
+					}); err != nil {
+						return
+					}
+					if refreshed, err := in.store.GetMessage(pctx, msgID); err == nil {
+						in.publish(pctx, "message.updated", refreshed)
+					}
+				}()
+			}
 		}
 	} else {
 		in.publish(ctx, "message.updated", persisted)

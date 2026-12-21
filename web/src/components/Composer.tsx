@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Mic, Paperclip, Send, Smile, Square, X, FileText } from 'lucide-react';
-import type { Contact, Message, StagedUpload } from '../types';
+import { Mic, Paperclip, Send, Smile, Square, X, FileText, Link2, Loader2 } from 'lucide-react';
+import type { Contact, Message, StagedLinkPreview, StagedUpload } from '../types';
 import { api } from '../api/client';
+import { extractFirstUrl, formatDomain } from '../store/links';
 import {
   buildOutboundMentions,
   contactDisplayName,
@@ -30,6 +31,7 @@ interface ComposerProps {
     voiceNote?: boolean;
     replyTo: Message | null;
     mentions?: OutboundMention[];
+    preview?: StagedLinkPreview | null;
   }) => Promise<void>;
 }
 
@@ -52,6 +54,12 @@ export function Composer({
   const [activeMention, setActiveMention] = useState<ActiveMentionQuery | null>(null);
   const [mentionIdx, setMentionIdx] = useState(0);
   const [selectedMentions, setSelectedMentions] = useState<SelectedMention[]>([]);
+
+  // Live oEmbed / OpenGraph link preview state
+  const [linkPreview, setLinkPreview] = useState<StagedLinkPreview | null>(null);
+  const [loadingPreview, setLoadingPreview] = useState(false);
+  const dismissedUrlsRef = useRef<Set<string>>(new Set());
+  const detectedUrl = useMemo(() => extractFirstUrl(text), [text]);
 
   // Voice note recording state
   const [recording, setRecording] = useState(false);
@@ -80,12 +88,51 @@ export function Composer({
     setError('');
     setActiveMention(null);
     setSelectedMentions([]);
+    setLinkPreview(null);
+    setLoadingPreview(false);
+    dismissedUrlsRef.current.clear();
     return () => {
       if (typingStopTimerRef.current) {
         window.clearTimeout(typingStopTimerRef.current);
       }
     };
   }, [conversationId]);
+
+  // Debounced link preview completion as user types/pastes a URL
+  useEffect(() => {
+    if (!detectedUrl || dismissedUrlsRef.current.has(detectedUrl)) {
+      setLinkPreview(null);
+      setLoadingPreview(false);
+      return;
+    }
+    if (linkPreview && linkPreview.url === detectedUrl) {
+      return;
+    }
+
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      setLoadingPreview(true);
+      try {
+        const res = await api.fetchLinkPreview(detectedUrl);
+        if (!cancelled) {
+          setLinkPreview(res);
+        }
+      } catch {
+        if (!cancelled) {
+          setLinkPreview(null);
+        }
+      } finally {
+        if (!cancelled) {
+          setLoadingPreview(false);
+        }
+      }
+    }, 450);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [detectedUrl, linkPreview]);
 
   const emitTyping = (action: 'started' | 'stopped') => {
     void api.sendTyping(conversationId, action).catch(() => {});
@@ -205,11 +252,14 @@ export function Composer({
     const currentUploads = uploads;
     const currentReply = replyTo;
     const currentMentions = selectedMentions;
+    const currentPreview = linkPreview;
     const outboundMentions = buildOutboundMentions(trimmed, currentMentions);
 
     setText('');
     setUploads([]);
     setSelectedMentions([]);
+    setLinkPreview(null);
+    dismissedUrlsRef.current.clear();
     onClearReply();
     if (textareaRef.current) {
       textareaRef.current.style.height = 'auto';
@@ -221,12 +271,14 @@ export function Composer({
         uploads: currentUploads,
         replyTo: currentReply,
         mentions: outboundMentions.length > 0 ? outboundMentions : undefined,
+        preview: currentPreview,
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to send message');
       setText(trimmed);
       setUploads(currentUploads);
       setSelectedMentions(currentMentions);
+      setLinkPreview(currentPreview);
     } finally {
       setSending(false);
     }
@@ -319,6 +371,59 @@ export function Composer({
             <button
               type="button"
               onClick={onClearReply}
+              className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-900 dark:hover:bg-slate-800 dark:hover:text-white"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        )}
+
+        {/* Live Link Preview Completion Card */}
+        {loadingPreview && !linkPreview && (
+          <div className="mb-2 flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-500 dark:border-slate-800 dark:bg-[#1b1d24] dark:text-slate-400">
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-500" />
+            Fetching link preview...
+          </div>
+        )}
+        {linkPreview && (
+          <div className="mb-2 flex items-center gap-3 rounded-xl border border-slate-200 bg-white p-2.5 text-xs shadow-2xs dark:border-slate-700/80 dark:bg-[#1b1d24]">
+            {linkPreview.has_image ? (
+              <img
+                src={api.stagedPreviewImageUrl(linkPreview.id)}
+                alt={linkPreview.title}
+                className="h-14 w-14 shrink-0 rounded-lg object-cover"
+              />
+            ) : (
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-blue-600 dark:bg-blue-500/15 dark:text-blue-400">
+                <Link2 className="h-5 w-5" />
+              </div>
+            )}
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-wide text-slate-400">
+                <span className="truncate">{linkPreview.site_name || formatDomain(linkPreview.url)}</span>
+                {linkPreview.oembed_type && (
+                  <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[9px] text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                    {linkPreview.oembed_type}
+                  </span>
+                )}
+              </div>
+              <div className="truncate font-semibold text-slate-900 dark:text-white">
+                {linkPreview.title}
+              </div>
+              {(linkPreview.author_name || linkPreview.description) && (
+                <div className="truncate text-slate-500 dark:text-slate-400">
+                  {linkPreview.author_name ? `${linkPreview.author_name} · ` : ''}
+                  {linkPreview.description}
+                </div>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                dismissedUrlsRef.current.add(linkPreview.url);
+                setLinkPreview(null);
+              }}
+              title="Remove link preview"
               className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-900 dark:hover:bg-slate-800 dark:hover:text-white"
             >
               <X className="h-4 w-4" />

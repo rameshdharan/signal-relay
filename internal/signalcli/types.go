@@ -121,8 +121,12 @@ type SendParams struct {
 	QuoteTimestamp int64    `json:"quoteTimestamp,omitempty"`
 	QuoteAuthor    string   `json:"quoteAuthor,omitempty"`
 	QuoteMessage   string   `json:"quoteMessage,omitempty"`
-	VoiceNote      bool     `json:"voiceNote,omitempty"`
-	Mentions       []string `json:"mention,omitempty"` // format: "start:length:recipient" (UTF-16 code units)
+	VoiceNote          bool     `json:"voiceNote,omitempty"`
+	Mentions           []string `json:"mention,omitempty"` // format: "start:length:recipient" (UTF-16 code units)
+	PreviewURL         string   `json:"previewUrl,omitempty"`
+	PreviewTitle       string   `json:"previewTitle,omitempty"`
+	PreviewDescription string   `json:"previewDescription,omitempty"`
+	PreviewImage       string   `json:"previewImage,omitempty"`
 }
 
 type SendResult struct {
@@ -192,6 +196,14 @@ type DataMessage struct {
 	Reaction         *ReactionIn    `json:"reaction,omitempty"`
 	RemoteDelete     *RemoteDelete  `json:"remoteDelete,omitempty"`
 	Mentions         []MentionIn    `json:"mentions,omitempty"`
+	Previews         []PreviewIn    `json:"previews,omitempty"`
+}
+
+type PreviewIn struct {
+	URL         string        `json:"url"`
+	Title       string        `json:"title"`
+	Description string        `json:"description"`
+	Image       *AttachmentIn `json:"image,omitempty"`
 }
 
 type MentionIn struct {
@@ -262,6 +274,7 @@ type SentMessage struct {
 	RemoteDelete      *RemoteDelete  `json:"remoteDelete,omitempty"`
 	EditMessage       *EditMessage   `json:"editMessage,omitempty"`
 	Mentions          []MentionIn    `json:"mentions,omitempty"`
+	Previews          []PreviewIn    `json:"previews,omitempty"`
 }
 
 type ReadMessage struct {

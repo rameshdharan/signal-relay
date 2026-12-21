@@ -20,6 +20,7 @@ import (
 	"github.com/signal-relay/signal-relay/internal/auth"
 	"github.com/signal-relay/signal-relay/internal/config"
 	"github.com/signal-relay/signal-relay/internal/importer"
+	"github.com/signal-relay/signal-relay/internal/linkpreview"
 	"github.com/signal-relay/signal-relay/internal/media"
 	"github.com/signal-relay/signal-relay/internal/push"
 	"github.com/signal-relay/signal-relay/internal/realtime"
@@ -218,6 +219,7 @@ func cmdServe(args []string) error {
 	}
 
 	hub := realtime.NewHub(st, logger)
+	previewFetcher := linkpreview.NewFetcher(ms)
 	pushSvc, err := push.NewService(ctx, st, hub, cfg.Push.Subject, logger)
 	if err != nil {
 		return fmt.Errorf("init push service: %w", err)
@@ -256,6 +258,7 @@ func cmdServe(args []string) error {
 
 		rpcClient = signalcli.NewClient(network, address, account, logger)
 		ingestor = signalcli.NewIngestor(st, rpcClient, ms, hub, pushSvc, logger)
+		ingestor.SetLinkPreviewResolver(linkPreviewAdapter{f: previewFetcher})
 
 		rpcClient.SetOnReceive(func(notif signalcli.ReceiveNotification) {
 			if err := ingestor.HandleReceive(ctx, notif); err != nil {
@@ -314,6 +317,7 @@ func cmdServe(args []string) error {
 		Push:       pushSvc,
 		RPC:        rpcIface,
 		Ingestor:   ingestor,
+		Previews:   previewFetcher,
 		DeviceName: cfg.SignalCLI.DeviceName,
 		Logger:     logger,
 	})
@@ -414,4 +418,30 @@ func cmdLink(args []string) error {
 	cmd.Stderr = os.Stderr
 	cmd.Stdin = os.Stdin
 	return cmd.Run()
+}
+
+type linkPreviewAdapter struct {
+	f *linkpreview.Fetcher
+}
+
+func (a linkPreviewAdapter) ExtractURL(text string) string {
+	return linkpreview.ExtractFirstURL(text)
+}
+
+func (a linkPreviewAdapter) Resolve(ctx context.Context, rawURL string) (signalcli.FetchedPreview, error) {
+	res, err := a.f.Fetch(ctx, rawURL)
+	if err != nil {
+		return signalcli.FetchedPreview{}, err
+	}
+	return signalcli.FetchedPreview{
+		URL:         res.URL,
+		Title:       res.Title,
+		Description: res.Description,
+		SiteName:    res.SiteName,
+		AuthorName:  res.AuthorName,
+		OEmbedType:  res.OEmbedType,
+		ImagePath:   res.ImagePath,
+		ImageWidth:  res.ImageWidth,
+		ImageHeight: res.ImageHeight,
+	}, nil
 }

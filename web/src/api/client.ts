@@ -5,6 +5,7 @@ import type {
   ServerEvent,
   Session,
   SetupStatus,
+  StagedLinkPreview,
   StagedUpload,
 } from '../types';
 
@@ -119,6 +120,15 @@ export const api = {
       voice_note?: boolean;
       client_id?: string;
       mentions?: Array<{ start: number; length: number; recipient: string }>;
+      preview?: {
+        staged_id?: string;
+        url: string;
+        title: string;
+        description?: string;
+        site_name?: string;
+        author_name?: string;
+        oembed_type?: string;
+      };
     },
   ) =>
     request<Message>(`/api/v1/conversations/${encodeURIComponent(conversationId)}/messages`, {
@@ -173,6 +183,24 @@ export const api = {
 
   contactAvatarUrl: (id: string) =>
     `/api/v1/avatars/contacts/${encodeURIComponent(id)}`,
+
+  fetchLinkPreview: (url: string) =>
+    request<StagedLinkPreview>('/api/v1/link-preview', {
+      method: 'POST',
+      body: JSON.stringify({ url }),
+    }),
+
+  stagedPreviewImageUrl: (id: string) =>
+    `/api/v1/link-preview/staged/${encodeURIComponent(id)}/image`,
+
+  previewImageUrl: (id: string) =>
+    `/api/v1/previews/${encodeURIComponent(id)}/image`,
+
+  expandMessagePreview: (messageId: number, url?: string) =>
+    request<Message>(`/api/v1/messages/${messageId}/expand-preview`, {
+      method: 'POST',
+      body: JSON.stringify({ url }),
+    }),
 
   listContacts: () => request<{ contacts: Contact[] }>('/api/v1/contacts'),
 

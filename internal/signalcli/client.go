@@ -428,6 +428,16 @@ func (c *Client) Send(ctx context.Context, p SendParams) (SendResult, error) {
 	if len(p.Mentions) > 0 {
 		params["mention"] = p.Mentions
 	}
+	if p.PreviewURL != "" && p.PreviewTitle != "" {
+		params["previewUrl"] = p.PreviewURL
+		params["previewTitle"] = p.PreviewTitle
+		if p.PreviewDescription != "" {
+			params["previewDescription"] = p.PreviewDescription
+		}
+		if p.PreviewImage != "" {
+			params["previewImage"] = p.PreviewImage
+		}
+	}
 
 	var res SendResult
 	if err := c.call(ctx, "send", params, &res); err != nil {

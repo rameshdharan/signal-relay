@@ -3,18 +3,24 @@ import {
   ArrowLeft,
   Check,
   CheckCheck,
+  ChevronDown,
+  ChevronUp,
   Clock,
   Download,
+  ExternalLink,
   FileText,
+  Link2,
+  Loader2,
   Reply,
   Smile,
   Trash2,
   X,
   AlertCircle,
 } from 'lucide-react';
-import type { Attachment, Conversation, Message, TypingEvent } from '../types';
+import type { Attachment, Conversation, LinkPreview, Message, TypingEvent } from '../types';
 import { api } from '../api/client';
 import { formatDateDivider, formatMessageTime } from '../store/chatState';
+import { extractFirstUrl, formatDomain, tokenizeLinks } from '../store/links';
 import { Avatar } from './Avatar';
 
 const QUICK_REACTIONS = ['❤️', '👍', '😂', '😮', '😢', '🔥'];
@@ -31,6 +37,7 @@ interface MessageThreadProps {
   onReply: (msg: Message) => void;
   onReact: (msg: Message, emoji: string, remove: boolean) => void;
   onDelete: (msg: Message) => void;
+  onExpandPreview: (msg: Message) => Promise<void>;
 }
 
 export function MessageThread({
@@ -45,6 +52,7 @@ export function MessageThread({
   onReply,
   onReact,
   onDelete,
+  onExpandPreview,
 }: MessageThreadProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -54,6 +62,8 @@ export function MessageThread({
   const [pickerMsgId, setPickerMsgId] = useState<number | null>(null);
   const [lightboxAtt, setLightboxAtt] = useState<Attachment | null>(null);
   const [highlightedTs, setHighlightedTs] = useState<number | null>(null);
+  const [expandingIds, setExpandingIds] = useState<Record<number, boolean>>({});
+  const [failedExpandIds, setFailedExpandIds] = useState<Record<number, boolean>>({});
 
   // Scroll to bottom when switching conversations or receiving a new latest message
   useEffect(() => {
@@ -276,10 +286,75 @@ export function MessageThread({
                         ) : (
                           msg.body && (
                             <p className="break-words whitespace-pre-wrap leading-relaxed">
-                              {msg.body}
+                              {tokenizeLinks(msg.body).map((seg, si) =>
+                                seg.type === 'url' ? (
+                                  <a
+                                    key={si}
+                                    href={seg.value}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className={`underline underline-offset-2 break-all ${
+                                      msg.is_outgoing
+                                        ? 'text-blue-100 hover:text-white'
+                                        : 'text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300'
+                                    }`}
+                                  >
+                                    {seg.value}
+                                  </a>
+                                ) : (
+                                  <span key={si}>{seg.value}</span>
+                                ),
+                              )}
                             </p>
                           )
                         )}
+
+                        {/* Rich Expandable Link Previews (oEmbed / OpenGraph) */}
+                        {!msg.is_deleted && msg.previews && msg.previews.length > 0 && (
+                          <div className="mt-2 space-y-2">
+                            {msg.previews.map((pv) => (
+                              <LinkPreviewCard
+                                key={pv.id}
+                                preview={pv}
+                                isOutgoing={msg.is_outgoing}
+                              />
+                            ))}
+                          </div>
+                        )}
+
+                        {/* On-demand Link Preview expansion for messages with URLs lacking a stored preview */}
+                        {!msg.is_deleted &&
+                          msg.id > 0 &&
+                          (!msg.previews || msg.previews.length === 0) &&
+                          !failedExpandIds[msg.id] &&
+                          extractFirstUrl(msg.body) && (
+                            <button
+                              type="button"
+                              disabled={Boolean(expandingIds[msg.id])}
+                              onClick={async () => {
+                                setExpandingIds((p) => ({ ...p, [msg.id]: true }));
+                                try {
+                                  await onExpandPreview(msg);
+                                } catch {
+                                  setFailedExpandIds((p) => ({ ...p, [msg.id]: true }));
+                                } finally {
+                                  setExpandingIds((p) => ({ ...p, [msg.id]: false }));
+                                }
+                              }}
+                              className={`mt-2 inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] font-medium transition ${
+                                msg.is_outgoing
+                                  ? 'bg-black/20 text-blue-100 hover:bg-black/30'
+                                  : 'bg-black/5 text-slate-600 hover:bg-black/10 dark:bg-black/25 dark:text-slate-300 dark:hover:bg-black/40'
+                              }`}
+                            >
+                              {expandingIds[msg.id] ? (
+                                <Loader2 className="h-3 w-3 animate-spin" />
+                              ) : (
+                                <Link2 className="h-3 w-3" />
+                              )}
+                              {expandingIds[msg.id] ? 'Expanding preview...' : 'Expand link preview'}
+                            </button>
+                          )}
 
                         {/* Footer: Timestamp & Delivery Status */}
                         <div
@@ -561,4 +636,135 @@ function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function LinkPreviewCard({
+  preview,
+  isOutgoing,
+}: {
+  preview: LinkPreview;
+  isOutgoing: boolean;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const [imgFailed, setImgFailed] = useState(false);
+  const showImage = Boolean(preview.has_image) && !imgFailed;
+  const domain = preview.site_name || formatDomain(preview.url);
+  const canExpand = showImage || (preview.description && preview.description.length > 90);
+
+  return (
+    <div
+      className={`overflow-hidden rounded-xl border text-left transition ${
+        isOutgoing
+          ? 'border-white/20 bg-black/20 text-white'
+          : 'border-slate-300/80 bg-white/85 text-slate-900 dark:border-slate-700/80 dark:bg-[#16181f] dark:text-slate-100'
+      }`}
+    >
+      {expanded && showImage && (
+        <a
+          href={preview.url}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="block bg-black/20"
+        >
+          <img
+            src={api.previewImageUrl(preview.id)}
+            alt={preview.title}
+            onError={() => setImgFailed(true)}
+            className="max-h-64 w-full object-cover"
+          />
+        </a>
+      )}
+
+      <div className="flex items-start gap-2.5 p-2.5">
+        {!expanded && showImage && (
+          <button
+            type="button"
+            onClick={() => setExpanded(true)}
+            className="shrink-0 overflow-hidden rounded-lg"
+            title="Expand preview"
+          >
+            <img
+              src={api.previewImageUrl(preview.id)}
+              alt={preview.title}
+              loading="lazy"
+              onError={() => setImgFailed(true)}
+              className="h-16 w-16 object-cover"
+            />
+          </button>
+        )}
+
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-wide opacity-75">
+            <span className="truncate">{domain}</span>
+            {preview.oembed_type && (
+              <span
+                className={`rounded px-1.5 py-0.5 text-[9px] ${
+                  isOutgoing
+                    ? 'bg-white/15 text-blue-100'
+                    : 'bg-slate-200/80 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                }`}
+              >
+                {preview.oembed_type}
+              </span>
+            )}
+          </div>
+
+          <a
+            href={preview.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="mt-0.5 block font-semibold leading-snug hover:underline"
+          >
+            <span className={expanded ? '' : 'line-clamp-2'}>{preview.title || domain}</span>
+          </a>
+
+          {preview.author_name && (
+            <div className="mt-0.5 text-[11px] opacity-80">by {preview.author_name}</div>
+          )}
+
+          {preview.description && (
+            <p
+              className={`mt-1 text-xs leading-snug opacity-85 ${
+                expanded ? '' : 'line-clamp-2'
+              }`}
+            >
+              {preview.description}
+            </p>
+          )}
+
+          <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] opacity-80">
+            <a
+              href={preview.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 hover:underline"
+            >
+              <span>Open link</span>
+              <ExternalLink className="h-3 w-3" />
+            </a>
+
+            {canExpand && (
+              <button
+                type="button"
+                onClick={() => setExpanded((v) => !v)}
+                className="inline-flex items-center gap-0.5 font-medium hover:underline"
+              >
+                {expanded ? (
+                  <>
+                    <span>Collapse</span>
+                    <ChevronUp className="h-3.5 w-3.5" />
+                  </>
+                ) : (
+                  <>
+                    <span>Expand</span>
+                    <ChevronDown className="h-3.5 w-3.5" />
+                  </>
+                )}
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
 }

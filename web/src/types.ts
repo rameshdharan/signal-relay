@@ -49,6 +49,34 @@ export interface Reaction {
   created_at: number;
 }
 
+export interface LinkPreview {
+  id: string;
+  message_id: number;
+  url: string;
+  title: string;
+  description?: string;
+  site_name?: string;
+  author_name?: string;
+  oembed_type?: string;
+  has_image?: boolean;
+  image_width?: number;
+  image_height?: number;
+  created_at: number;
+}
+
+export interface StagedLinkPreview {
+  id: string;
+  url: string;
+  title: string;
+  description?: string;
+  site_name?: string;
+  author_name?: string;
+  oembed_type?: string;
+  has_image?: boolean;
+  image_width?: number;
+  image_height?: number;
+}
+
 export type DeliveryStatus = 'sending' | 'sent' | 'delivered' | 'read' | 'viewed' | 'failed';
 
 export interface Message {
@@ -71,6 +99,7 @@ export interface Message {
   created_at: number;
   attachments?: Attachment[];
   reactions?: Reaction[];
+  previews?: LinkPreview[];
 }
 
 export interface Session {

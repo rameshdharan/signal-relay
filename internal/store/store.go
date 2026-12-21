@@ -1006,6 +1006,39 @@ func (s *Store) hydrateMessages(ctx context.Context, msgs []Message, set func(in
 		return err
 	}
 
+	// Link Previews
+	pvRows, err := s.db.QueryContext(ctx, fmt.Sprintf(`
+		SELECT id, message_id, url, title, description, site_name, author_name, oembed_type, COALESCE(image_path,''), image_width, image_height, created_at
+		FROM message_previews
+		WHERE message_id IN (%s)
+		ORDER BY created_at ASC
+	`, inClause), args...)
+	if err != nil {
+		return err
+	}
+	for pvRows.Next() {
+		var p LinkPreview
+		var w, h sql.NullInt64
+		if err := pvRows.Scan(&p.ID, &p.MessageID, &p.URL, &p.Title, &p.Description, &p.SiteName, &p.AuthorName, &p.OEmbedType, &p.ImagePath, &w, &h, &p.CreatedAt); err != nil {
+			_ = pvRows.Close()
+			return err
+		}
+		p.HasImage = p.ImagePath != ""
+		if w.Valid {
+			v := int(w.Int64)
+			p.ImageWidth = &v
+		}
+		if h.Valid {
+			v := int(h.Int64)
+			p.ImageHeight = &v
+		}
+		i := idxByID[p.MessageID]
+		msgs[i].Previews = append(msgs[i].Previews, p)
+	}
+	if err := pvRows.Close(); err != nil {
+		return err
+	}
+
 	for i, m := range msgs {
 		set(i, m)
 	}
@@ -1082,6 +1115,7 @@ func (s *Store) MarkMessageDeleted(ctx context.Context, convID string, signalTS 
 	}
 	_, _ = s.db.ExecContext(ctx, `DELETE FROM attachments WHERE message_id = ?`, msg.ID)
 	_, _ = s.db.ExecContext(ctx, `DELETE FROM reactions WHERE message_id = ?`, msg.ID)
+	_, _ = s.db.ExecContext(ctx, `DELETE FROM message_previews WHERE message_id = ?`, msg.ID)
 	return s.GetMessage(ctx, msg.ID)
 }
 
@@ -1091,6 +1125,7 @@ func (s *Store) MarkMessageDeletedByID(ctx context.Context, messageID int64) (Me
 	}
 	_, _ = s.db.ExecContext(ctx, `DELETE FROM attachments WHERE message_id = ?`, messageID)
 	_, _ = s.db.ExecContext(ctx, `DELETE FROM reactions WHERE message_id = ?`, messageID)
+	_, _ = s.db.ExecContext(ctx, `DELETE FROM message_previews WHERE message_id = ?`, messageID)
 	return s.GetMessage(ctx, messageID)
 }
 
@@ -1237,6 +1272,45 @@ func (s *Store) GetAttachment(ctx context.Context, id string) (Attachment, error
 	}
 	a.VoiceNote = vn == 1
 	return a, nil
+}
+
+// --- Link Previews ---
+
+func (s *Store) AddLinkPreview(ctx context.Context, p LinkPreview) error {
+	if p.CreatedAt == 0 {
+		p.CreatedAt = time.Now().UnixMilli()
+	}
+	_, err := s.db.ExecContext(ctx, `
+		INSERT OR REPLACE INTO message_previews(
+			id, message_id, url, title, description, site_name, author_name, oembed_type, image_path, image_width, image_height, created_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, p.ID, p.MessageID, p.URL, p.Title, p.Description, p.SiteName, p.AuthorName, p.OEmbedType, nullableString(p.ImagePath), p.ImageWidth, p.ImageHeight, p.CreatedAt)
+	return err
+}
+
+func (s *Store) GetLinkPreview(ctx context.Context, id string) (LinkPreview, error) {
+	var p LinkPreview
+	var w, h sql.NullInt64
+	err := s.db.QueryRowContext(ctx, `
+		SELECT id, message_id, url, title, description, site_name, author_name, oembed_type, COALESCE(image_path,''), image_width, image_height, created_at
+		FROM message_previews WHERE id = ?
+	`, id).Scan(&p.ID, &p.MessageID, &p.URL, &p.Title, &p.Description, &p.SiteName, &p.AuthorName, &p.OEmbedType, &p.ImagePath, &w, &h, &p.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return LinkPreview{}, ErrNotFound
+	}
+	if err != nil {
+		return LinkPreview{}, err
+	}
+	p.HasImage = p.ImagePath != ""
+	if w.Valid {
+		v := int(w.Int64)
+		p.ImageWidth = &v
+	}
+	if h.Valid {
+		v := int(h.Int64)
+		p.ImageHeight = &v
+	}
+	return p, nil
 }
 
 // --- Reactions ---

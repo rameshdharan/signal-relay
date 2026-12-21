@@ -72,9 +72,26 @@ type Message struct {
 	IsDeleted        bool         `json:"is_deleted"`
 	ExpiresInSeconds int          `json:"expires_in_seconds,omitempty"`
 	ClientID         string       `json:"client_id,omitempty"`
-	CreatedAt        int64        `json:"created_at"`
-	Attachments      []Attachment `json:"attachments,omitempty"`
-	Reactions        []Reaction   `json:"reactions,omitempty"`
+	CreatedAt        int64         `json:"created_at"`
+	Attachments      []Attachment  `json:"attachments,omitempty"`
+	Reactions        []Reaction    `json:"reactions,omitempty"`
+	Previews         []LinkPreview `json:"previews,omitempty"`
+}
+
+type LinkPreview struct {
+	ID          string `json:"id"`
+	MessageID   int64  `json:"message_id"`
+	URL         string `json:"url"`
+	Title       string `json:"title"`
+	Description string `json:"description,omitempty"`
+	SiteName    string `json:"site_name,omitempty"`
+	AuthorName  string `json:"author_name,omitempty"`
+	OEmbedType  string `json:"oembed_type,omitempty"`
+	ImagePath   string `json:"-"`
+	HasImage    bool   `json:"has_image"`
+	ImageWidth  *int   `json:"image_width,omitempty"`
+	ImageHeight *int   `json:"image_height,omitempty"`
+	CreatedAt   int64  `json:"created_at"`
 }
 
 type Attachment struct {

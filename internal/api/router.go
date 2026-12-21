@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/signal-relay/signal-relay/internal/auth"
+	"github.com/signal-relay/signal-relay/internal/linkpreview"
 	"github.com/signal-relay/signal-relay/internal/media"
 	"github.com/signal-relay/signal-relay/internal/push"
 	"github.com/signal-relay/signal-relay/internal/realtime"
@@ -28,6 +29,7 @@ type ServerDeps struct {
 	Push       *push.Service
 	RPC        signalcli.RPC
 	Ingestor   *signalcli.Ingestor
+	Previews   *linkpreview.Fetcher
 	DeviceName string
 	Logger     *slog.Logger
 }
@@ -84,7 +86,13 @@ func (s *Server) registerRoutes() {
 
 	// Message actions
 	s.mux.HandleFunc("POST /api/v1/messages/{id}/reactions", s.requireOrigin(s.requireAuth(s.handleSendReaction)))
+	s.mux.HandleFunc("POST /api/v1/messages/{id}/expand-preview", s.requireOrigin(s.requireAuth(s.handleExpandMessagePreview)))
 	s.mux.HandleFunc("DELETE /api/v1/messages/{id}", s.requireOrigin(s.requireAuth(s.handleDeleteMessage)))
+
+	// Link Previews / oEmbed
+	s.mux.HandleFunc("POST /api/v1/link-preview", s.requireOrigin(s.requireAuth(s.handleFetchLinkPreview)))
+	s.mux.HandleFunc("GET /api/v1/link-preview/staged/{id}/image", s.requireAuth(s.handleGetStagedPreviewImage))
+	s.mux.HandleFunc("GET /api/v1/previews/{id}/image", s.requireAuth(s.handleGetPreviewImage))
 
 	// Attachments & Avatars
 	s.mux.HandleFunc("POST /api/v1/attachments/upload", s.requireOrigin(s.requireAuth(s.handleUploadAttachment)))
@@ -456,6 +464,15 @@ func (s *Server) handleSendMessage(w http.ResponseWriter, r *http.Request) {
 		Length    int    `json:"length"`
 		Recipient string `json:"recipient"`
 	}
+	type previewReq struct {
+		StagedID    string `json:"staged_id"`
+		URL         string `json:"url"`
+		Title       string `json:"title"`
+		Description string `json:"description"`
+		SiteName    string `json:"site_name"`
+		AuthorName  string `json:"author_name"`
+		OEmbedType  string `json:"oembed_type"`
+	}
 	var body struct {
 		Body           string       `json:"body"`
 		AttachmentIDs  []string     `json:"attachment_ids"`
@@ -465,6 +482,7 @@ func (s *Server) handleSendMessage(w http.ResponseWriter, r *http.Request) {
 		VoiceNote      bool         `json:"voice_note"`
 		ClientID       string       `json:"client_id"`
 		Mentions       []mentionReq `json:"mentions"`
+		Preview        *previewReq  `json:"preview"`
 	}
 	if err := decodeJSON(r, &body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
@@ -533,6 +551,49 @@ func (s *Server) handleSendMessage(w http.ResponseWriter, r *http.Request) {
 		sendParams.Mentions = mentions
 	}
 
+	var resolvedPreview *store.LinkPreview
+	if body.Preview != nil && body.Preview.URL != "" {
+		pv := store.LinkPreview{
+			ID:          uuid.NewString(),
+			URL:         strings.TrimSpace(body.Preview.URL),
+			Title:       strings.TrimSpace(body.Preview.Title),
+			Description: strings.TrimSpace(body.Preview.Description),
+			SiteName:    strings.TrimSpace(body.Preview.SiteName),
+			AuthorName:  strings.TrimSpace(body.Preview.AuthorName),
+			OEmbedType:  strings.TrimSpace(body.Preview.OEmbedType),
+		}
+		if body.Preview.StagedID != "" && s.deps.Previews != nil {
+			if cached, ok := s.deps.Previews.GetCachedByID(body.Preview.StagedID); ok {
+				pv.ImagePath = cached.ImagePath
+				pv.ImageWidth = cached.ImageWidth
+				pv.ImageHeight = cached.ImageHeight
+				if pv.Title == "" {
+					pv.Title = cached.Title
+				}
+				if pv.Description == "" {
+					pv.Description = cached.Description
+				}
+				if pv.SiteName == "" {
+					pv.SiteName = cached.SiteName
+				}
+				if pv.AuthorName == "" {
+					pv.AuthorName = cached.AuthorName
+				}
+				if pv.OEmbedType == "" {
+					pv.OEmbedType = cached.OEmbedType
+				}
+			}
+		}
+		// signal-cli requires previewUrl to appear inside message body and previewTitle to be non-empty
+		if strings.Contains(body.Body, pv.URL) && pv.Title != "" {
+			sendParams.PreviewURL = pv.URL
+			sendParams.PreviewTitle = pv.Title
+			sendParams.PreviewDescription = pv.Description
+			sendParams.PreviewImage = pv.ImagePath
+		}
+		resolvedPreview = &pv
+	}
+
 	if body.QuoteTimestamp > 0 {
 		sendParams.QuoteTimestamp = body.QuoteTimestamp
 		sendParams.QuoteMessage = body.QuoteBody
@@ -571,25 +632,6 @@ func (s *Server) handleSendMessage(w http.ResponseWriter, r *http.Request) {
 		ClientID:        body.ClientID,
 		CreatedAt:       ts,
 	}
-	if conv.Type == "group" && len(body.Mentions) > 0 {
-		mentions := make([]string, 0, len(body.Mentions))
-		for _, m := range body.Mentions {
-			if m.Start < 0 || m.Length <= 0 || strings.TrimSpace(m.Recipient) == "" {
-				continue
-			}
-			recipient := strings.TrimSpace(m.Recipient)
-			if c, err := s.deps.Store.GetContact(r.Context(), recipient); err == nil {
-				if c.PhoneNumber != "" {
-					recipient = c.PhoneNumber
-				} else if c.UUID != "" {
-					recipient = c.UUID
-				}
-			}
-			mentions = append(mentions, fmt.Sprintf("%d:%d:%s", m.Start, m.Length, recipient))
-		}
-		sendParams.Mentions = mentions
-	}
-
 	if body.QuoteTimestamp > 0 {
 		qts := body.QuoteTimestamp
 		msg.QuoteTimestamp = &qts
@@ -615,6 +657,11 @@ func (s *Server) handleSendMessage(w http.ResponseWriter, r *http.Request) {
 			SHA256:      p.saved.SHA256,
 			CreatedAt:   ts,
 		})
+	}
+	if resolvedPreview != nil {
+		resolvedPreview.MessageID = persisted.ID
+		resolvedPreview.CreatedAt = ts
+		_ = s.deps.Store.AddLinkPreview(r.Context(), *resolvedPreview)
 	}
 	if refreshed, err := s.deps.Store.GetMessage(r.Context(), persisted.ID); err == nil {
 		persisted = refreshed
@@ -948,6 +995,123 @@ func (s *Server) handleGetContactAvatar(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	media.ServeAvatar(w, r, ct.AvatarPath)
+}
+
+func (s *Server) handleFetchLinkPreview(w http.ResponseWriter, r *http.Request) {
+	if s.deps.Previews == nil {
+		writeError(w, http.StatusServiceUnavailable, "link previews unavailable")
+		return
+	}
+	var body struct {
+		URL string `json:"url"`
+	}
+	if err := decodeJSON(r, &body); err != nil || strings.TrimSpace(body.URL) == "" {
+		writeError(w, http.StatusBadRequest, "url is required")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	res, err := s.deps.Previews.Fetch(ctx, body.URL)
+	if err != nil {
+		switch {
+		case errors.Is(err, linkpreview.ErrBlockedURL), errors.Is(err, linkpreview.ErrInvalidURL):
+			writeError(w, http.StatusBadRequest, err.Error())
+		default:
+			writeError(w, http.StatusNotFound, "no preview metadata found")
+		}
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleGetStagedPreviewImage(w http.ResponseWriter, r *http.Request) {
+	if s.deps.Previews == nil {
+		http.NotFound(w, r)
+		return
+	}
+	id := r.PathValue("id")
+	res, ok := s.deps.Previews.GetCachedByID(id)
+	if !ok || res.ImagePath == "" {
+		http.NotFound(w, r)
+		return
+	}
+	media.ServeAvatar(w, r, res.ImagePath)
+}
+
+func (s *Server) handleGetPreviewImage(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	pv, err := s.deps.Store.GetLinkPreview(r.Context(), id)
+	if err != nil || pv.ImagePath == "" {
+		http.NotFound(w, r)
+		return
+	}
+	media.ServeAvatar(w, r, pv.ImagePath)
+}
+
+func (s *Server) handleExpandMessagePreview(w http.ResponseWriter, r *http.Request) {
+	if s.deps.Previews == nil {
+		writeError(w, http.StatusServiceUnavailable, "link previews unavailable")
+		return
+	}
+	msgID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid message id")
+		return
+	}
+	msg, err := s.deps.Store.GetMessage(r.Context(), msgID)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "message not found")
+		return
+	}
+	if len(msg.Previews) > 0 {
+		writeJSON(w, http.StatusOK, msg)
+		return
+	}
+
+	var body struct {
+		URL string `json:"url"`
+	}
+	_ = decodeJSON(r, &body)
+	targetURL := strings.TrimSpace(body.URL)
+	if targetURL == "" {
+		targetURL = linkpreview.ExtractFirstURL(msg.Body)
+	}
+	if targetURL == "" {
+		writeError(w, http.StatusBadRequest, "no previewable URL in message")
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	res, err := s.deps.Previews.Fetch(ctx, targetURL)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "no preview metadata found")
+		return
+	}
+
+	_ = s.deps.Store.AddLinkPreview(r.Context(), store.LinkPreview{
+		ID:          uuid.NewString(),
+		MessageID:   msg.ID,
+		URL:         res.URL,
+		Title:       res.Title,
+		Description: res.Description,
+		SiteName:    res.SiteName,
+		AuthorName:  res.AuthorName,
+		OEmbedType:  res.OEmbedType,
+		ImagePath:   res.ImagePath,
+		ImageWidth:  res.ImageWidth,
+		ImageHeight: res.ImageHeight,
+		CreatedAt:   time.Now().UnixMilli(),
+	})
+	updated, err := s.deps.Store.GetMessage(r.Context(), msg.ID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if s.deps.Hub != nil {
+		_ = s.deps.Hub.Publish(r.Context(), "message.updated", updated)
+	}
+	writeJSON(w, http.StatusOK, updated)
 }
 
 func (s *Server) handleListContacts(w http.ResponseWriter, r *http.Request) {
