@@ -99,6 +99,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/v1/push/vapid-key", s.requireAuth(s.handleVAPIDKey))
 	s.mux.HandleFunc("POST /api/v1/push/subscribe", s.requireOrigin(s.requireAuth(s.handlePushSubscribe)))
 	s.mux.HandleFunc("DELETE /api/v1/push/subscribe", s.requireOrigin(s.requireAuth(s.handlePushUnsubscribe)))
+	s.mux.HandleFunc("POST /api/v1/push/test", s.requireOrigin(s.requireAuth(s.handlePushTest)))
 
 	// WebSocket
 	s.mux.HandleFunc("GET /api/v1/ws", s.requireOrigin(s.requireAuth(s.handleWS)))
@@ -993,6 +994,16 @@ func (s *Server) handlePushUnsubscribe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"status": "ok"})
+}
+
+func (s *Server) handlePushTest(w http.ResponseWriter, r *http.Request) {
+	if s.deps.Push == nil {
+		writeError(w, http.StatusServiceUnavailable, "web push unavailable")
+		return
+	}
+	sess, _ := auth.SessionFromContext(r.Context())
+	res := s.deps.Push.SendTest(r.Context(), sess.ID)
+	writeJSON(w, http.StatusOK, res)
 }
 
 func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {

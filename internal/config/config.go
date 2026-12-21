@@ -17,7 +17,7 @@ const (
 	DefaultSessionTTLHours    = 24 * 30           // 30 days
 	DefaultEventRetentionDays = 7
 	DefaultDeviceName         = "SignalRelay"
-	DefaultPushSubject        = "mailto:admin@signalrelay.local"
+	DefaultPushSubject        = "https://signalrelay.app"
 )
 
 type Config struct {

@@ -182,6 +182,20 @@ export function App() {
     };
   }, [phase]);
 
+  // Keep any existing browser Web Push subscription synced with the current server session
+  useEffect(() => {
+    if (phase !== 'ready') return;
+    if (!('serviceWorker' in navigator) || !('PushManager' in window)) return;
+    navigator.serviceWorker.ready
+      .then((reg) => reg.pushManager.getSubscription())
+      .then((sub) => {
+        if (sub) {
+          void api.subscribePush(sub.toJSON(), false).catch(() => {});
+        }
+      })
+      .catch(() => {});
+  }, [phase]);
+
   // Listen for Service Worker notification click deep-links
   useEffect(() => {
     if (!('serviceWorker' in navigator)) return;

@@ -71,10 +71,40 @@ export function SettingsModal({
     if (supported) {
       navigator.serviceWorker.ready
         .then((reg) => reg.pushManager.getSubscription())
-        .then((sub) => setPushEnabled(Boolean(sub)))
+        .then((sub) => {
+          setPushEnabled(Boolean(sub));
+          // Re-sync existing browser subscription with server in case session was renewed
+          if (sub) {
+            void api.subscribePush(sub.toJSON(), hidePreview).catch(() => {});
+          }
+        })
         .catch(() => {});
     }
   }, []);
+
+  const sendTestPush = async () => {
+    setPushMsg('');
+    setPushBusy(true);
+    try {
+      const reg = await navigator.serviceWorker.ready;
+      const sub = await reg.pushManager.getSubscription();
+      if (sub) {
+        await api.subscribePush(sub.toJSON(), hidePreview);
+      }
+      const res = await api.testPush();
+      if (res.sent > 0 && res.failed === 0) {
+        setPushMsg('Test notification sent! You should see an OS alert shortly.');
+      } else {
+        setPushMsg(
+          `Push failed (${res.failed} failed): ${res.errors?.join('; ') || 'unknown error'}`,
+        );
+      }
+    } catch (err) {
+      setPushMsg(err instanceof Error ? err.message : 'Test push failed.');
+    } finally {
+      setPushBusy(false);
+    }
+  };
 
   const togglePush = async (enable: boolean, hide = hidePreview) => {
     setPushMsg('');
@@ -230,17 +260,28 @@ export function SettingsModal({
                 </div>
               </div>
               {pushSupported && (
-                <button
-                  disabled={pushBusy}
-                  onClick={() => void togglePush(!pushEnabled)}
-                  className={`rounded-lg px-3 py-1.5 text-xs font-medium transition ${
-                    pushEnabled
-                      ? 'bg-slate-200 text-slate-800 hover:bg-slate-300 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'
-                      : 'bg-[#2c6bed] text-white hover:bg-blue-600'
-                  }`}
-                >
-                  {pushEnabled ? 'Disable' : 'Enable'}
-                </button>
+                <div className="flex items-center gap-2">
+                  {pushEnabled && (
+                    <button
+                      disabled={pushBusy}
+                      onClick={() => void sendTestPush()}
+                      className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-transparent dark:text-slate-200 dark:hover:bg-slate-800"
+                    >
+                      Test
+                    </button>
+                  )}
+                  <button
+                    disabled={pushBusy}
+                    onClick={() => void togglePush(!pushEnabled)}
+                    className={`rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+                      pushEnabled
+                        ? 'bg-slate-200 text-slate-800 hover:bg-slate-300 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'
+                        : 'bg-[#2c6bed] text-white hover:bg-blue-600'
+                    }`}
+                  >
+                    {pushEnabled ? 'Disable' : 'Enable'}
+                  </button>
+                </div>
               )}
             </div>
 

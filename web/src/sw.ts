@@ -30,11 +30,12 @@ self.addEventListener('push', (event) => {
   }
 
   const title = data.title || 'SignalRelay';
-  const options: NotificationOptions = {
+  const options: NotificationOptions & { renotify?: boolean } = {
     body: data.body || 'New message',
     icon: '/icons/icon-192.png',
     badge: '/icons/icon-192.png',
     tag: data.tag || data.conversation_id || 'signal-relay',
+    renotify: true,
     data: {
       conversation_id: data.conversation_id || '',
     },

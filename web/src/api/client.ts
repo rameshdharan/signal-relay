@@ -192,4 +192,9 @@ export const api = {
       method: 'DELETE',
       body: JSON.stringify({ endpoint }),
     }),
+
+  testPush: () =>
+    request<{ sent: number; failed: number; errors?: string[] }>('/api/v1/push/test', {
+      method: 'POST',
+    }),
 };
