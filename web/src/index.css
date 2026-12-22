@@ -50,3 +50,12 @@
 .safe-top {
   padding-top: calc(0.75rem + env(safe-area-inset-top, 0px));
 }
+
+/* Prevent iOS native text-selection callout from hijacking long-press on touch devices */
+@media (hover: none) and (pointer: coarse) {
+  .touch-bubble {
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+}

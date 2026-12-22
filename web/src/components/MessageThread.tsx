@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronUp,
   Clock,
+  Copy,
   Download,
   ExternalLink,
   FileText,
@@ -69,10 +70,85 @@ export function MessageThread({
   loadingMoreRef.current = loadingMore;
 
   const [pickerMsgId, setPickerMsgId] = useState<number | null>(null);
+  const [actionSheetMsgId, setActionSheetMsgId] = useState<number | null>(null);
   const [lightboxAtt, setLightboxAtt] = useState<Attachment | null>(null);
   const [highlightedTs, setHighlightedTs] = useState<number | null>(null);
   const [expandingIds, setExpandingIds] = useState<Record<number, boolean>>({});
   const [failedExpandIds, setFailedExpandIds] = useState<Record<number, boolean>>({});
+
+  const longPressTimerRef = useRef<number | null>(null);
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const longPressFiredRef = useRef<boolean>(false);
+
+  const clearLongPress = () => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+    touchStartRef.current = null;
+  };
+
+  const handleBubbleTouchStart = (e: React.TouchEvent, msg: Message) => {
+    if (msg.is_deleted || msg.id <= 0 || e.touches.length !== 1) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('a, audio, video')) return;
+
+    clearLongPress();
+    longPressFiredRef.current = false;
+    const touch = e.touches[0];
+    touchStartRef.current = { x: touch.clientX, y: touch.clientY };
+    longPressTimerRef.current = window.setTimeout(() => {
+      longPressTimerRef.current = null;
+      longPressFiredRef.current = true;
+      setPickerMsgId(null);
+      setActionSheetMsgId(msg.id);
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        navigator.vibrate(10);
+      }
+    }, 400);
+  };
+
+  const handleBubbleTouchMove = (e: React.TouchEvent) => {
+    if (!touchStartRef.current || e.touches.length !== 1) {
+      clearLongPress();
+      return;
+    }
+    const touch = e.touches[0];
+    const dx = Math.abs(touch.clientX - touchStartRef.current.x);
+    const dy = Math.abs(touch.clientY - touchStartRef.current.y);
+    if (dx > 10 || dy > 10) {
+      clearLongPress();
+    }
+  };
+
+  const handleBubbleTouchEnd = (e: React.TouchEvent) => {
+    clearLongPress();
+    if (longPressFiredRef.current) {
+      e.preventDefault();
+      longPressFiredRef.current = false;
+    }
+  };
+
+  // Close mobile action sheet on conversation change or unmount
+  useEffect(() => {
+    setActionSheetMsgId(null);
+    return () => clearLongPress();
+  }, [conversation.id]);
+
+  // Close mobile action sheet on Escape key
+  useEffect(() => {
+    if (actionSheetMsgId === null) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setActionSheetMsgId(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [actionSheetMsgId]);
+
+  const actionSheetMsg =
+    actionSheetMsgId !== null
+      ? messages.find((m) => m.id === actionSheetMsgId && !m.is_deleted) ?? null
+      : null;
 
   // Reset scroll state whenever switching to a different conversation
   useLayoutEffect(() => {
@@ -271,7 +347,11 @@ export function MessageThread({
 
                       {/* Bubble */}
                       <div
-                        className={`rounded-2xl px-3.5 py-2 text-sm shadow-xs transition-all ${
+                        onTouchStart={(e) => handleBubbleTouchStart(e, msg)}
+                        onTouchMove={handleBubbleTouchMove}
+                        onTouchEnd={handleBubbleTouchEnd}
+                        onTouchCancel={clearLongPress}
+                        className={`touch-bubble rounded-2xl px-3.5 py-2 text-sm shadow-xs transition-all ${
                           msg.is_deleted
                             ? 'border border-slate-300 bg-slate-100 text-slate-500 italic dark:border-slate-700/70 dark:bg-slate-900/50 dark:text-slate-500'
                             : msg.is_outgoing
@@ -280,7 +360,7 @@ export function MessageThread({
                         } ${
                           isHighlighted
                             ? 'ring-2 ring-amber-400'
-                            : editingMessageId === msg.id
+                            : editingMessageId === msg.id || actionSheetMsgId === msg.id
                               ? 'ring-2 ring-blue-300 dark:ring-blue-400'
                               : ''
                         }`}
@@ -502,6 +582,123 @@ export function MessageThread({
           <div ref={bottomRef} />
         </div>
       </div>
+
+      {/* Mobile Long-Press Action Sheet */}
+      {actionSheetMsg && (
+        <div
+          onClick={() => setActionSheetMsgId(null)}
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-3 backdrop-blur-xs sm:items-center"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="safe-bottom w-full max-w-sm space-y-2.5"
+          >
+            {/* Quick Reactions Row */}
+            <div className="flex items-center justify-around rounded-2xl border border-slate-200 bg-white px-2 py-2 shadow-2xl dark:border-slate-700 dark:bg-[#1b1d24]">
+              {QUICK_REACTIONS.map((emoji) => {
+                const mine = (actionSheetMsg.reactions ?? []).some(
+                  (rx) => rx.emoji === emoji && rx.sender_id === selfId,
+                );
+                return (
+                  <button
+                    key={emoji}
+                    type="button"
+                    onClick={() => {
+                      onReact(actionSheetMsg, emoji, mine);
+                      setActionSheetMsgId(null);
+                    }}
+                    className={`flex h-10 w-10 items-center justify-center rounded-full text-2xl transition active:scale-110 ${
+                      mine ? 'bg-blue-500/20 dark:bg-blue-500/30' : 'hover:bg-slate-100 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    {emoji}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Action Menu Card */}
+            <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-[#1b1d24]">
+              <div className="border-b border-slate-200 px-4 py-2.5 dark:border-slate-800">
+                <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                  {actionSheetMsg.is_outgoing
+                    ? 'You'
+                    : actionSheetMsg.sender_name || actionSheetMsg.sender_id}
+                </div>
+                <div className="mt-0.5 line-clamp-2 text-xs text-slate-700 dark:text-slate-300">
+                  {actionSheetMsg.body ||
+                    (actionSheetMsg.attachments?.length ? 'Attachment' : 'Message')}
+                </div>
+              </div>
+
+              <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onReply(actionSheetMsg);
+                    setActionSheetMsgId(null);
+                  }}
+                  className="flex w-full items-center gap-3 px-4 py-3 text-left text-sm font-medium text-slate-900 active:bg-slate-100 dark:text-white dark:active:bg-slate-800"
+                >
+                  <Reply className="h-4 w-4 text-slate-500 dark:text-slate-400" />
+                  <span>Reply</span>
+                </button>
+
+                {actionSheetMsg.is_outgoing && actionSheetMsg.body && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onEdit(actionSheetMsg);
+                      setActionSheetMsgId(null);
+                    }}
+                    className="flex w-full items-center gap-3 px-4 py-3 text-left text-sm font-medium text-slate-900 active:bg-slate-100 dark:text-white dark:active:bg-slate-800"
+                  >
+                    <Pencil className="h-4 w-4 text-blue-600 dark:text-blue-400" />
+                    <span>Edit message</span>
+                  </button>
+                )}
+
+                {actionSheetMsg.body && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void navigator.clipboard?.writeText(actionSheetMsg.body).catch(() => {});
+                      setActionSheetMsgId(null);
+                    }}
+                    className="flex w-full items-center gap-3 px-4 py-3 text-left text-sm font-medium text-slate-900 active:bg-slate-100 dark:text-white dark:active:bg-slate-800"
+                  >
+                    <Copy className="h-4 w-4 text-slate-500 dark:text-slate-400" />
+                    <span>Copy text</span>
+                  </button>
+                )}
+
+                {actionSheetMsg.is_outgoing && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = actionSheetMsg;
+                      setActionSheetMsgId(null);
+                      onDelete(target);
+                    }}
+                    className="flex w-full items-center gap-3 px-4 py-3 text-left text-sm font-medium text-rose-600 active:bg-rose-50 dark:text-rose-400 dark:active:bg-rose-500/10"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                    <span>Delete for everyone</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setActionSheetMsgId(null)}
+              className="w-full rounded-2xl border border-slate-200 bg-white py-3 text-center text-sm font-semibold text-slate-700 shadow-xl active:bg-slate-100 dark:border-slate-700 dark:bg-[#1b1d24] dark:text-slate-200 dark:active:bg-slate-800"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Media Lightbox */}
       {lightboxAtt && (
