@@ -352,7 +352,7 @@ func (in *Ingestor) HandleReceive(ctx context.Context, notif ReceiveNotification
 
 	// 3. Edit message
 	if env.EditMessage != nil && env.EditMessage.DataMessage != nil {
-		if err := in.handleEditMessage(ctx, sender, env.EditMessage); err != nil {
+		if err := in.handleEditMessage(ctx, sender, false, "", "", env.Timestamp, env.EditMessage); err != nil {
 			in.logger.Warn("handle edit message", "err", err)
 		}
 	}
@@ -368,8 +368,19 @@ func (in *Ingestor) HandleReceive(ctx context.Context, notif ReceiveNotification
 	if env.SyncMessage != nil {
 		if env.SyncMessage.SentMessage != nil {
 			sm := env.SyncMessage.SentMessage
+			destPhone := sm.DestinationNumber
+			if destPhone == "" && strings.HasPrefix(sm.Destination, "+") {
+				destPhone = sm.Destination
+			}
+			destUUID := sm.DestinationUUID
+			if destUUID == "" && sm.Destination != "" && !strings.HasPrefix(sm.Destination, "+") {
+				destUUID = sm.Destination
+			}
 			if sm.EditMessage != nil && sm.EditMessage.DataMessage != nil {
-				if err := in.handleEditMessage(ctx, sender, sm.EditMessage); err != nil {
+				if sm.EditMessage.DataMessage.GroupInfo == nil && sm.GroupInfo != nil {
+					sm.EditMessage.DataMessage.GroupInfo = sm.GroupInfo
+				}
+				if err := in.handleEditMessage(ctx, sender, true, destUUID, destPhone, sm.Timestamp, sm.EditMessage); err != nil {
 					in.logger.Warn("handle sync edit message", "err", err)
 				}
 			} else {
@@ -385,14 +396,6 @@ func (in *Ingestor) HandleReceive(ctx context.Context, notif ReceiveNotification
 					RemoteDelete:     sm.RemoteDelete,
 					Mentions:         sm.Mentions,
 					Previews:         sm.Previews,
-				}
-				destPhone := sm.DestinationNumber
-				if destPhone == "" && strings.HasPrefix(sm.Destination, "+") {
-					destPhone = sm.Destination
-				}
-				destUUID := sm.DestinationUUID
-				if destUUID == "" && sm.Destination != "" && !strings.HasPrefix(sm.Destination, "+") {
-					destUUID = sm.Destination
 				}
 				if err := in.handleDataMessage(ctx, sender, true, destUUID, destPhone, sm.Timestamp, dm); err != nil {
 					return err
@@ -708,24 +711,62 @@ func (in *Ingestor) handleDataMessage(
 	return nil
 }
 
-func (in *Ingestor) handleEditMessage(ctx context.Context, sender store.Contact, edit *EditMessage) error {
+func (in *Ingestor) handleEditMessage(
+	ctx context.Context,
+	sender store.Contact,
+	isOutgoing bool,
+	destUUID, destPhone string,
+	envelopeTS int64,
+	edit *EditMessage,
+) error {
 	if edit == nil || edit.DataMessage == nil || edit.TargetSentTimestamp == 0 {
 		return nil
 	}
-	convID := sender.ID
+	convID := ""
 	if edit.DataMessage.GroupInfo != nil && edit.DataMessage.GroupInfo.GroupID != "" {
 		convID = edit.DataMessage.GroupInfo.GroupID
+	} else if isOutgoing {
+		for _, id := range []string{destUUID, destPhone} {
+			if id == "" {
+				continue
+			}
+			if c, err := in.store.GetContact(ctx, id); err == nil {
+				convID = c.ID
+				break
+			}
+		}
+		if convID == "" && sender.ID != "" && destUUID == "" && destPhone == "" {
+			convID = sender.ID
+		}
+	} else {
+		convID = sender.ID
 	}
+
 	existing, err := in.store.GetMessageByTimestampAndSender(ctx, convID, edit.TargetSentTimestamp, sender.ID)
 	if err != nil {
 		return err
 	}
-	existing.Body = edit.DataMessage.Message
-	updated, _, err := in.store.UpsertMessage(ctx, existing)
+
+	bodyText := edit.DataMessage.Message
+	if len(edit.DataMessage.Mentions) > 0 && bodyText != "" {
+		bodyText = in.resolveIncomingMentions(ctx, bodyText, edit.DataMessage.Mentions)
+	}
+	editedTS := edit.DataMessage.Timestamp
+	if editedTS == 0 {
+		editedTS = envelopeTS
+	}
+	if editedTS == 0 {
+		editedTS = time.Now().UnixMilli()
+	}
+
+	updated, err := in.store.EditMessageByID(ctx, existing.ID, bodyText, editedTS)
 	if err != nil {
 		return err
 	}
 	in.publish(ctx, "message.updated", updated)
+	if conv, err := in.store.GetConversation(ctx, updated.ConversationID); err == nil {
+		in.publish(ctx, "conversation.updated", conv)
+	}
 	return nil
 }
 

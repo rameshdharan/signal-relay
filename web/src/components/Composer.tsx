@@ -1,5 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Mic, Paperclip, Send, Smile, Square, X, FileText, Link2, Loader2 } from 'lucide-react';
+import {
+  Check,
+  Mic,
+  Paperclip,
+  Pencil,
+  Send,
+  Smile,
+  Square,
+  X,
+  FileText,
+  Link2,
+  Loader2,
+} from 'lucide-react';
 import type { Contact, Message, StagedLinkPreview, StagedUpload } from '../types';
 import { api } from '../api/client';
 import { extractFirstUrl, formatDomain } from '../store/links';
@@ -23,8 +35,11 @@ interface ComposerProps {
   conversationId: string;
   mentionContacts: Contact[];
   replyTo: Message | null;
+  editingMessage: Message | null;
   disabled?: boolean;
   onClearReply: () => void;
+  onCancelEdit: () => void;
+  onSaveEdit: (msg: Message, body: string, mentions?: OutboundMention[]) => Promise<void>;
   onSend: (payload: {
     body: string;
     uploads: StagedUpload[];
@@ -39,8 +54,11 @@ export function Composer({
   conversationId,
   mentionContacts,
   replyTo,
+  editingMessage,
   disabled,
   onClearReply,
+  onCancelEdit,
+  onSaveEdit,
   onSend,
 }: ComposerProps) {
   const [text, setText] = useState('');
@@ -72,6 +90,8 @@ export function Composer({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const lastTypingSentRef = useRef<number>(0);
   const typingStopTimerRef = useRef<number | null>(null);
+  const prevEditingIdRef = useRef<number | null>(null);
+  const isEditing = editingMessage !== null;
 
   const mentionCandidates = useMemo(() => {
     if (!activeMention) return [];
@@ -98,9 +118,42 @@ export function Composer({
     };
   }, [conversationId]);
 
+  // Populate or clear composer text when entering/exiting edit mode
+  useEffect(() => {
+    const nextId = editingMessage?.id ?? null;
+    if (nextId === prevEditingIdRef.current) return;
+    prevEditingIdRef.current = nextId;
+
+    if (editingMessage) {
+      setError('');
+      setActiveMention(null);
+      setSelectedMentions([]);
+      setLinkPreview(null);
+      setLoadingPreview(false);
+      setText(editingMessage.body);
+      requestAnimationFrame(() => {
+        const el = textareaRef.current;
+        if (el) {
+          el.focus();
+          el.setSelectionRange(el.value.length, el.value.length);
+          resizeTextarea(el);
+        }
+      });
+    } else {
+      setText('');
+      setError('');
+      setActiveMention(null);
+      setSelectedMentions([]);
+      if (textareaRef.current) {
+        textareaRef.current.style.height = 'auto';
+        textareaRef.current.style.overflowY = 'hidden';
+      }
+    }
+  }, [editingMessage]);
+
   // Debounced link preview completion as user types/pastes a URL
   useEffect(() => {
-    if (!detectedUrl || dismissedUrlsRef.current.has(detectedUrl)) {
+    if (isEditing || !detectedUrl || dismissedUrlsRef.current.has(detectedUrl)) {
       setLinkPreview(null);
       setLoadingPreview(false);
       return;
@@ -132,7 +185,7 @@ export function Composer({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [detectedUrl, linkPreview]);
+  }, [detectedUrl, linkPreview, isEditing]);
 
   const emitTyping = (action: 'started' | 'stopped') => {
     void api.sendTyping(conversationId, action).catch(() => {});
@@ -244,6 +297,30 @@ export function Composer({
 
   const submitSend = async () => {
     const trimmed = text.trim();
+    if (editingMessage) {
+      if (!trimmed || sending || disabled) return;
+      if (trimmed === editingMessage.body.trim()) {
+        onCancelEdit();
+        return;
+      }
+      setSending(true);
+      setError('');
+      setActiveMention(null);
+      const outboundMentions = buildOutboundMentions(trimmed, selectedMentions);
+      try {
+        await onSaveEdit(
+          editingMessage,
+          trimmed,
+          outboundMentions.length > 0 ? outboundMentions : undefined,
+        );
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Failed to edit message');
+      } finally {
+        setSending(false);
+      }
+      return;
+    }
+
     if ((!trimmed && uploads.length === 0) || sending || uploading || disabled) return;
 
     setSending(true);
@@ -364,8 +441,31 @@ export function Composer({
       className="safe-bottom border-t border-slate-200 bg-[#f6f7f9] px-3 pt-2.5 dark:border-slate-800/80 dark:bg-[#16181f]"
     >
       <div className="mx-auto max-w-3xl">
+        {/* Editing Banner */}
+        {editingMessage && (
+          <div className="mb-2 flex items-center justify-between gap-2 rounded-xl border-l-2 border-amber-500 bg-white px-3 py-2 text-xs shadow-2xs dark:bg-[#1b1d24]">
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5 font-medium text-amber-600 dark:text-amber-400">
+                <Pencil className="h-3 w-3" />
+                <span>Editing message</span>
+              </div>
+              <div className="truncate text-slate-500 dark:text-slate-400">
+                {editingMessage.body}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onCancelEdit}
+              title="Cancel editing (Esc)"
+              className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-900 dark:hover:bg-slate-800 dark:hover:text-white"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        )}
+
         {/* Reply Banner */}
-        {replyTo && (
+        {!editingMessage && replyTo && (
           <div className="mb-2 flex items-center justify-between gap-2 rounded-xl border-l-2 border-blue-500 bg-white px-3 py-2 text-xs shadow-2xs dark:bg-[#1b1d24]">
             <div className="min-w-0 flex-1">
               <div className="font-medium text-blue-600 dark:text-blue-400">
@@ -547,15 +647,17 @@ export function Composer({
             }}
           />
 
-          <button
-            type="button"
-            disabled={uploading || recording}
-            onClick={() => fileInputRef.current?.click()}
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-slate-500 transition hover:bg-slate-200/70 hover:text-slate-900 disabled:opacity-40 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
-            title="Attach files"
-          >
-            <Paperclip className="h-5 w-5" />
-          </button>
+          {!isEditing && (
+            <button
+              type="button"
+              disabled={uploading || recording}
+              onClick={() => fileInputRef.current?.click()}
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-slate-500 transition hover:bg-slate-200/70 hover:text-slate-900 disabled:opacity-40 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
+              title="Attach files"
+            >
+              <Paperclip className="h-5 w-5" />
+            </button>
+          )}
 
           <button
             type="button"
@@ -633,17 +735,38 @@ export function Composer({
                     return;
                   }
                 }
+                if (e.key === 'Escape' && editingMessage) {
+                  e.preventDefault();
+                  onCancelEdit();
+                  return;
+                }
                 if (e.key === 'Enter' && !e.shiftKey) {
                   e.preventDefault();
                   void submitSend();
                 }
               }}
-              placeholder={uploading ? 'Uploading attachment...' : 'Signal message'}
+              placeholder={
+                isEditing
+                  ? 'Edit message...'
+                  : uploading
+                    ? 'Uploading attachment...'
+                    : 'Signal message'
+              }
               className="max-h-40 min-h-[42px] flex-1 resize-none overflow-y-hidden rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm leading-5 text-slate-900 placeholder-slate-400 outline-none focus:border-blue-500 dark:border-slate-700/80 dark:bg-[#121318] dark:text-white dark:placeholder-slate-500"
             />
           )}
 
-          {!recording && (text.trim() || uploads.length > 0) ? (
+          {isEditing ? (
+            <button
+              type="button"
+              disabled={!text.trim() || sending || disabled}
+              onClick={() => void submitSend()}
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#2c6bed] text-white transition hover:bg-blue-600 disabled:opacity-40"
+              title="Save edit"
+            >
+              {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
+            </button>
+          ) : !recording && (text.trim() || uploads.length > 0) ? (
             <button
               type="button"
               disabled={sending || uploading || disabled}

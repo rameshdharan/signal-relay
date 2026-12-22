@@ -202,6 +202,18 @@ func TestMessageDedupPaginationReceiptsReactionsEvents(t *testing.T) {
 		t.Fatalf("expected reaction removed, got %+v", got.Reactions)
 	}
 
+	// EditMessageByID updates body, sets is_edited=1 & edited_at, and preserves delivery status
+	editedMsg, err := st.EditMessageByID(ctx, outMsg.ID, "outgoing edited", 4500)
+	if err != nil {
+		t.Fatalf("EditMessageByID: %v", err)
+	}
+	if editedMsg.Body != "outgoing edited" || !editedMsg.IsEdited || editedMsg.EditedAt == nil || *editedMsg.EditedAt != 4500 {
+		t.Fatalf("unexpected edited message: %+v", editedMsg)
+	}
+	if editedMsg.DeliveryStatus != "read" {
+		t.Fatalf("expected delivery_status preserved as 'read', got %q", editedMsg.DeliveryStatus)
+	}
+
 	// MarkConversationRead clears unread and returns incoming sender timestamps
 	receipts, err := st.MarkConversationRead(ctx, convID, 0)
 	if err != nil || len(receipts) != 1 || len(receipts[0].Timestamps) != 3 {

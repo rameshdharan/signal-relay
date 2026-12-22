@@ -94,6 +94,8 @@ export interface Message {
   quote_body?: string;
   delivery_status: DeliveryStatus;
   is_deleted: boolean;
+  is_edited?: boolean;
+  edited_at?: number;
   expires_in_seconds?: number;
   client_id?: string;
   created_at: number;

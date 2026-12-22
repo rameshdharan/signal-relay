@@ -431,4 +431,62 @@ func TestIngestorEnvelopes(t *testing.T) {
 	if err != nil || mentionMsg.Body != "👋 @Alice check this!" {
 		t.Fatalf("expected resolved mention body, got %q (err=%v)", mentionMsg.Body, err)
 	}
+
+	// 8. Incoming editMessage updates body, resolves mentions, and marks is_edited=true
+	err = ing.HandleReceive(ctx, ReceiveNotification{
+		Account: "+15550001111",
+		Envelope: Envelope{
+			SourceUUID: "uuid-alice",
+			Timestamp:  14500,
+			EditMessage: &EditMessage{
+				TargetSentTimestamp: 14000,
+				DataMessage: &DataMessage{
+					Timestamp: 14500,
+					GroupInfo: &GroupInfo{GroupID: "grp-base64-id", GroupName: "Family"},
+					Message:   "Edited for \uFFFC!",
+					Mentions: []MentionIn{
+						{UUID: "uuid-alice", Start: 11, Length: 1},
+					},
+				},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("incoming editMessage: %v", err)
+	}
+	editedMention, err := st.GetMessageByTimestamp(ctx, "grp-base64-id", 14000)
+	if err != nil || !editedMention.IsEdited || editedMention.Body != "Edited for @Alice!" {
+		t.Fatalf("expected edited mention message, got %+v (err=%v)", editedMention, err)
+	}
+
+	// 9. SyncMessage sentMessage.editMessage (edited from another device in direct chat)
+	err = ing.HandleReceive(ctx, ReceiveNotification{
+		Account: "+15550001111",
+		Envelope: Envelope{
+			SourceNumber: "+15550001111",
+			SourceUUID:   "uuid-self",
+			Timestamp:    15000,
+			SyncMessage: &SyncMessage{
+				SentMessage: &SentMessage{
+					DestinationUUID:   "uuid-alice",
+					DestinationNumber: "+15559998888",
+					Timestamp:         15000,
+					EditMessage: &EditMessage{
+						TargetSentTimestamp: 11000,
+						DataMessage: &DataMessage{
+							Timestamp: 15000,
+							Message:   "Sent from phone (edited)",
+						},
+					},
+				},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("sync editMessage: %v", err)
+	}
+	editedSync, err := st.GetMessageByTimestamp(ctx, "uuid-alice", 11000)
+	if err != nil || !editedSync.IsEdited || editedSync.Body != "Sent from phone (edited)" {
+		t.Fatalf("expected edited sync message, got %+v (err=%v)", editedSync, err)
+	}
 }

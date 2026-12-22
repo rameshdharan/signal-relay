@@ -763,7 +763,7 @@ func (s *Store) GetMessage(ctx context.Context, id int64) (Message, error) {
 			m.quote_timestamp, COALESCE(m.quote_author_id,''),
 			COALESCE(NULLIF(qct.contact_name,''), NULLIF(qct.profile_name,''), qct.phone_number, m.quote_author_id, ''),
 			COALESCE(m.quote_body,''),
-			m.delivery_status, m.is_deleted, m.expires_in_seconds, COALESCE(m.client_id,''), m.created_at
+			m.delivery_status, m.is_deleted, m.is_edited, m.edited_at, m.expires_in_seconds, COALESCE(m.client_id,''), m.created_at
 		FROM messages m
 		LEFT JOIN contacts ct ON ct.id = m.sender_id
 		LEFT JOIN contacts qct ON m.quote_author_id IS NOT NULL AND (qct.id = m.quote_author_id OR qct.uuid = m.quote_author_id OR qct.phone_number = m.quote_author_id)
@@ -841,7 +841,7 @@ func (s *Store) ListMessages(ctx context.Context, convID string, beforeTS int64,
 				m.quote_timestamp, COALESCE(m.quote_author_id,''),
 				COALESCE(NULLIF(qct.contact_name,''), NULLIF(qct.profile_name,''), qct.phone_number, m.quote_author_id, ''),
 				COALESCE(m.quote_body,''),
-				m.delivery_status, m.is_deleted, m.expires_in_seconds, COALESCE(m.client_id,''), m.created_at
+				m.delivery_status, m.is_deleted, m.is_edited, m.edited_at, m.expires_in_seconds, COALESCE(m.client_id,''), m.created_at
 			FROM messages m
 			LEFT JOIN contacts ct ON ct.id = m.sender_id
 			LEFT JOIN contacts qct ON qct.id = (
@@ -863,7 +863,7 @@ func (s *Store) ListMessages(ctx context.Context, convID string, beforeTS int64,
 				m.quote_timestamp, COALESCE(m.quote_author_id,''),
 				COALESCE(NULLIF(qct.contact_name,''), NULLIF(qct.profile_name,''), qct.phone_number, m.quote_author_id, ''),
 				COALESCE(m.quote_body,''),
-				m.delivery_status, m.is_deleted, m.expires_in_seconds, COALESCE(m.client_id,''), m.created_at
+				m.delivery_status, m.is_deleted, m.is_edited, m.edited_at, m.expires_in_seconds, COALESCE(m.client_id,''), m.created_at
 			FROM messages m
 			LEFT JOIN contacts ct ON ct.id = m.sender_id
 			LEFT JOIN contacts qct ON qct.id = (
@@ -912,13 +912,13 @@ func (s *Store) ListMessages(ctx context.Context, convID string, beforeTS int64,
 
 func scanMessage(r rowScanner) (Message, error) {
 	var m Message
-	var senderHasAvatar, isOut, isDel int
-	var quoteTS sql.NullInt64
+	var senderHasAvatar, isOut, isDel, isEdited int
+	var quoteTS, editedAt sql.NullInt64
 	err := r.Scan(
 		&m.ID, &m.ConversationID, &m.SignalTimestamp, &m.SenderID, &m.SenderName, &senderHasAvatar,
 		&isOut, &m.Body,
 		&quoteTS, &m.QuoteAuthorID, &m.QuoteAuthorName, &m.QuoteBody,
-		&m.DeliveryStatus, &isDel, &m.ExpiresInSeconds, &m.ClientID, &m.CreatedAt,
+		&m.DeliveryStatus, &isDel, &isEdited, &editedAt, &m.ExpiresInSeconds, &m.ClientID, &m.CreatedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Message{}, ErrNotFound
@@ -929,6 +929,11 @@ func scanMessage(r rowScanner) (Message, error) {
 	m.SenderHasAvatar = senderHasAvatar == 1
 	m.IsOutgoing = isOut == 1
 	m.IsDeleted = isDel == 1
+	m.IsEdited = isEdited == 1
+	if editedAt.Valid {
+		ts := editedAt.Int64
+		m.EditedAt = &ts
+	}
 	if quoteTS.Valid {
 		ts := quoteTS.Int64
 		m.QuoteTimestamp = &ts
@@ -1104,6 +1109,24 @@ func (s *Store) UpdateDeliveryStatus(ctx context.Context, targetTimestamps []int
 		}
 	}
 	return updated, nil
+}
+
+func (s *Store) EditMessageByID(ctx context.Context, messageID int64, newBody string, editedAt int64) (Message, error) {
+	if editedAt == 0 {
+		editedAt = time.Now().UnixMilli()
+	}
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE messages
+		SET body = ?, is_edited = 1, edited_at = ?
+		WHERE id = ? AND is_deleted = 0
+	`, newBody, editedAt, messageID)
+	if err != nil {
+		return Message{}, err
+	}
+	if n, err := res.RowsAffected(); err == nil && n == 0 {
+		return Message{}, ErrNotFound
+	}
+	return s.GetMessage(ctx, messageID)
 }
 
 func (s *Store) MarkMessageDeleted(ctx context.Context, convID string, signalTS int64) (Message, error) {

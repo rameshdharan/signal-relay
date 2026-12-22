@@ -422,6 +422,9 @@ func (c *Client) Send(ctx context.Context, p SendParams) (SendResult, error) {
 			params["quoteMessage"] = p.QuoteMessage
 		}
 	}
+	if p.EditTimestamp > 0 {
+		params["editTimestamp"] = p.EditTimestamp
+	}
 	if p.VoiceNote {
 		params["voiceNote"] = true
 	}

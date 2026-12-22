@@ -57,6 +57,7 @@ export function App() {
   const [selectedConvId, setSelectedConvId] = useState<string | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
   const [replyTo, setReplyTo] = useState<Message | null>(null);
+  const [editingMsg, setEditingMsg] = useState<Message | null>(null);
   const [typingByConv, setTypingByConv] = useState<Record<string, TypingEvent[]>>({});
 
   const wsRef = useRef<RealtimeClient | null>(null);
@@ -224,6 +225,7 @@ export function App() {
     }
 
     setReplyTo(null);
+    setEditingMsg(null);
     wsRef.current?.setFocusedConversation(selectedConvId);
 
     let cancelled = false;
@@ -437,6 +439,26 @@ export function App() {
     }
   };
 
+  const handleEditMessage = async (
+    msg: Message,
+    body: string,
+    mentions?: Array<{ start: number; length: number; recipient: string }>,
+  ) => {
+    const updated = await api.editMessage(msg.id, { body, mentions });
+    setChatState((prev) => {
+      const nextMsgs = reconcileMessage(prev.messagesByConv[msg.conversation_id] ?? [], updated);
+      void saveCachedMessages(msg.conversation_id, nextMsgs);
+      return {
+        ...prev,
+        messagesByConv: {
+          ...prev.messagesByConv,
+          [msg.conversation_id]: nextMsgs,
+        },
+      };
+    });
+    setEditingMsg(null);
+  };
+
   const handleDelete = async (msg: Message) => {
     if (!window.confirm('Delete this message for everyone?')) return;
     try {
@@ -563,9 +585,17 @@ export function App() {
               loadingMore={loadingMore}
               typers={typingByConv[selectedConv.id] ?? []}
               selfId={selfId}
+              editingMessageId={editingMsg?.id ?? null}
               onBack={() => setSelectedConvId(null)}
               onLoadMore={() => void handleLoadMore()}
-              onReply={setReplyTo}
+              onReply={(m) => {
+                setEditingMsg(null);
+                setReplyTo(m);
+              }}
+              onEdit={(m) => {
+                setReplyTo(null);
+                setEditingMsg(m);
+              }}
               onReact={(m, emoji, remove) => void handleReact(m, emoji, remove)}
               onDelete={(m) => void handleDelete(m)}
               onExpandPreview={handleExpandPreview}
@@ -578,8 +608,11 @@ export function App() {
                   : contacts
               }
               replyTo={replyTo}
+              editingMessage={editingMsg}
               disabled={!setupStatus.daemon_connected}
               onClearReply={() => setReplyTo(null)}
+              onCancelEdit={() => setEditingMsg(null)}
+              onSaveEdit={handleEditMessage}
               onSend={handleSendMessage}
             />
           </>

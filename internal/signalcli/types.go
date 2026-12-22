@@ -120,7 +120,8 @@ type SendParams struct {
 	Attachments    []string `json:"attachments,omitempty"`
 	QuoteTimestamp int64    `json:"quoteTimestamp,omitempty"`
 	QuoteAuthor    string   `json:"quoteAuthor,omitempty"`
-	QuoteMessage   string   `json:"quoteMessage,omitempty"`
+	QuoteMessage       string   `json:"quoteMessage,omitempty"`
+	EditTimestamp      int64    `json:"editTimestamp,omitempty"`
 	VoiceNote          bool     `json:"voiceNote,omitempty"`
 	Mentions           []string `json:"mention,omitempty"` // format: "start:length:recipient" (UTF-16 code units)
 	PreviewURL         string   `json:"previewUrl,omitempty"`

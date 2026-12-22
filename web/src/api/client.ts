@@ -160,6 +160,18 @@ export const api = {
       body: JSON.stringify({ emoji, remove }),
     }),
 
+  editMessage: (
+    messageId: number,
+    payload: {
+      body: string;
+      mentions?: Array<{ start: number; length: number; recipient: string }>;
+    },
+  ) =>
+    request<Message>(`/api/v1/messages/${messageId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
   deleteMessage: (messageId: number) =>
     request<Message>(`/api/v1/messages/${messageId}`, { method: 'DELETE' }),
 

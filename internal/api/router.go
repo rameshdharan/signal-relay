@@ -87,6 +87,7 @@ func (s *Server) registerRoutes() {
 	// Message actions
 	s.mux.HandleFunc("POST /api/v1/messages/{id}/reactions", s.requireOrigin(s.requireAuth(s.handleSendReaction)))
 	s.mux.HandleFunc("POST /api/v1/messages/{id}/expand-preview", s.requireOrigin(s.requireAuth(s.handleExpandMessagePreview)))
+	s.mux.HandleFunc("PATCH /api/v1/messages/{id}", s.requireOrigin(s.requireAuth(s.handleEditMessage)))
 	s.mux.HandleFunc("DELETE /api/v1/messages/{id}", s.requireOrigin(s.requireAuth(s.handleDeleteMessage)))
 
 	// Link Previews / oEmbed
@@ -856,6 +857,114 @@ func (s *Server) handleSendReaction(w http.ResponseWriter, r *http.Request) {
 			"message_id":      msg.ID,
 			"reactions":       updated.Reactions,
 		})
+	}
+	writeJSON(w, http.StatusOK, updated)
+}
+
+func (s *Server) handleEditMessage(w http.ResponseWriter, r *http.Request) {
+	if s.deps.RPC == nil || !s.deps.RPC.IsConnected() {
+		writeError(w, http.StatusServiceUnavailable, "signal-cli daemon is not connected")
+		return
+	}
+	msgID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid message id")
+		return
+	}
+	msg, err := s.deps.Store.GetMessage(r.Context(), msgID)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "message not found")
+		return
+	}
+	if !msg.IsOutgoing {
+		writeError(w, http.StatusForbidden, "only outgoing messages can be edited")
+		return
+	}
+	if msg.IsDeleted {
+		writeError(w, http.StatusBadRequest, "cannot edit a deleted message")
+		return
+	}
+	conv, err := s.deps.Store.GetConversation(r.Context(), msg.ConversationID)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "conversation not found")
+		return
+	}
+
+	type mentionReq struct {
+		Start     int    `json:"start"`
+		Length    int    `json:"length"`
+		Recipient string `json:"recipient"`
+	}
+	var body struct {
+		Body     string       `json:"body"`
+		Mentions []mentionReq `json:"mentions"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	body.Body = strings.TrimSpace(body.Body)
+	if body.Body == "" {
+		writeError(w, http.StatusBadRequest, "message body is required")
+		return
+	}
+
+	sendParams := signalcli.SendParams{
+		Message:       body.Body,
+		EditTimestamp: msg.SignalTimestamp,
+	}
+	switch conv.Type {
+	case "group":
+		sendParams.GroupID = conv.ID
+	case "note_to_self":
+		sendParams.NoteToSelf = true
+	default:
+		target := conv.PeerPhone
+		if target == "" {
+			target = conv.PeerUUID
+		}
+		if target == "" {
+			target = conv.ID
+		}
+		sendParams.Recipients = []string{target}
+	}
+
+	if conv.Type == "group" && len(body.Mentions) > 0 {
+		mentions := make([]string, 0, len(body.Mentions))
+		for _, m := range body.Mentions {
+			if m.Start < 0 || m.Length <= 0 || strings.TrimSpace(m.Recipient) == "" {
+				continue
+			}
+			recipient := strings.TrimSpace(m.Recipient)
+			if c, err := s.deps.Store.GetContact(r.Context(), recipient); err == nil {
+				if c.PhoneNumber != "" {
+					recipient = c.PhoneNumber
+				} else if c.UUID != "" {
+					recipient = c.UUID
+				}
+			}
+			mentions = append(mentions, fmt.Sprintf("%d:%d:%s", m.Start, m.Length, recipient))
+		}
+		sendParams.Mentions = mentions
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	if _, err := s.deps.RPC.Send(ctx, sendParams); err != nil {
+		writeError(w, http.StatusBadGateway, fmt.Sprintf("signal edit failed: %v", err))
+		return
+	}
+
+	updated, err := s.deps.Store.EditMessageByID(r.Context(), msg.ID, body.Body, time.Now().UnixMilli())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if s.deps.Hub != nil {
+		_ = s.deps.Hub.Publish(r.Context(), "message.updated", updated)
+		if updatedConv, err := s.deps.Store.GetConversation(r.Context(), conv.ID); err == nil {
+			_ = s.deps.Hub.Publish(r.Context(), "conversation.updated", updatedConv)
+		}
 	}
 	writeJSON(w, http.StatusOK, updated)
 }

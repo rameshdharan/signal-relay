@@ -68,9 +68,11 @@ type Message struct {
 	QuoteAuthorID    string       `json:"quote_author_id,omitempty"`
 	QuoteAuthorName  string       `json:"quote_author_name,omitempty"`
 	QuoteBody        string       `json:"quote_body,omitempty"`
-	DeliveryStatus   string       `json:"delivery_status"`
-	IsDeleted        bool         `json:"is_deleted"`
-	ExpiresInSeconds int          `json:"expires_in_seconds,omitempty"`
+	DeliveryStatus   string        `json:"delivery_status"`
+	IsDeleted        bool          `json:"is_deleted"`
+	IsEdited         bool          `json:"is_edited,omitempty"`
+	EditedAt         *int64        `json:"edited_at,omitempty"`
+	ExpiresInSeconds int           `json:"expires_in_seconds,omitempty"`
 	ClientID         string       `json:"client_id,omitempty"`
 	CreatedAt        int64         `json:"created_at"`
 	Attachments      []Attachment  `json:"attachments,omitempty"`

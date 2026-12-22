@@ -316,12 +316,26 @@ func TestEndToEndHTTPWebSocketAndCatchUp(t *testing.T) {
 		t.Fatalf("unexpected avatar download: status=%d len=%d", avResp.StatusCode, len(avBody))
 	}
 
-	// 8. Verify reaction & remote delete endpoints
+	// 8. Verify reaction, edit, & remote delete endpoints
 	rxResp := authDo(http.MethodPost, "/api/v1/messages/"+url.PathEscape("1")+"/reactions", strings.NewReader(`{"emoji":"👍"}`), "application/json")
 	if rxResp.StatusCode != http.StatusOK {
 		t.Fatalf("reaction failed: %d", rxResp.StatusCode)
 	}
 	_ = rxResp.Body.Close()
+
+	editResp := authDo(http.MethodPatch, "/api/v1/messages/1", strings.NewReader(`{"body":"Hello edited!"}`), "application/json")
+	if editResp.StatusCode != http.StatusOK {
+		t.Fatalf("edit failed: %d", editResp.StatusCode)
+	}
+	var editedMsg store.Message
+	_ = json.NewDecoder(editResp.Body).Decode(&editedMsg)
+	_ = editResp.Body.Close()
+	if !editedMsg.IsEdited || editedMsg.Body != "Hello edited!" {
+		t.Fatalf("unexpected edited message response: %+v", editedMsg)
+	}
+	if rpc.lastSend.EditTimestamp != sentMsg.SignalTimestamp || rpc.lastSend.Message != "Hello edited!" {
+		t.Fatalf("expected RPC Send with editTimestamp=%d, got %+v", sentMsg.SignalTimestamp, rpc.lastSend)
+	}
 
 	delResp := authDo(http.MethodDelete, "/api/v1/messages/1", nil, "")
 	if delResp.StatusCode != http.StatusOK {

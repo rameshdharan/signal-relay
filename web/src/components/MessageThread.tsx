@@ -11,6 +11,7 @@ import {
   FileText,
   Link2,
   Loader2,
+  Pencil,
   Reply,
   Smile,
   Trash2,
@@ -32,9 +33,11 @@ interface MessageThreadProps {
   loadingMore: boolean;
   typers: TypingEvent[];
   selfId: string;
+  editingMessageId?: number | null;
   onBack: () => void;
   onLoadMore: () => void;
   onReply: (msg: Message) => void;
+  onEdit: (msg: Message) => void;
   onReact: (msg: Message, emoji: string, remove: boolean) => void;
   onDelete: (msg: Message) => void;
   onExpandPreview: (msg: Message) => Promise<void>;
@@ -47,9 +50,11 @@ export function MessageThread({
   loadingMore,
   typers,
   selfId,
+  editingMessageId,
   onBack,
   onLoadMore,
   onReply,
+  onEdit,
   onReact,
   onDelete,
   onExpandPreview,
@@ -255,6 +260,7 @@ export function MessageThread({
                         <MessageActions
                           isOutgoing
                           onReply={() => onReply(msg)}
+                          onEdit={msg.body ? () => onEdit(msg) : undefined}
                           onTogglePicker={(e) => {
                             e.stopPropagation();
                             setPickerMsgId(pickerMsgId === msg.id ? null : msg.id);
@@ -271,7 +277,13 @@ export function MessageThread({
                             : msg.is_outgoing
                               ? 'bg-[#2c6bed] text-white'
                               : 'bg-[#e9ecf2] text-slate-900 dark:bg-[#232630] dark:text-slate-100'
-                        } ${isHighlighted ? 'ring-2 ring-amber-400' : ''}`}
+                        } ${
+                          isHighlighted
+                            ? 'ring-2 ring-amber-400'
+                            : editingMessageId === msg.id
+                              ? 'ring-2 ring-blue-300 dark:ring-blue-400'
+                              : ''
+                        }`}
                       >
                         {/* Reply Quote Block */}
                         {!msg.is_deleted && msg.quote_timestamp && (
@@ -389,7 +401,7 @@ export function MessageThread({
                             </button>
                           )}
 
-                        {/* Footer: Timestamp & Delivery Status */}
+                        {/* Footer: Edited tag, Timestamp & Delivery Status */}
                         <div
                           className={`mt-1 flex items-center justify-end gap-1 text-[10px] ${
                             msg.is_outgoing && !msg.is_deleted
@@ -397,6 +409,12 @@ export function MessageThread({
                               : 'text-slate-500 dark:text-slate-400'
                           }`}
                         >
+                          {msg.is_edited && !msg.is_deleted && (
+                            <>
+                              <span className="italic opacity-85">Edited</span>
+                              <span className="opacity-60">·</span>
+                            </>
+                          )}
                           <span>{formatMessageTime(msg.signal_timestamp)}</span>
                           {msg.is_outgoing && !msg.is_deleted && (
                             <ReceiptIcon status={msg.delivery_status} />
@@ -535,11 +553,13 @@ export function MessageThread({
 function MessageActions({
   isOutgoing,
   onReply,
+  onEdit,
   onTogglePicker,
   onDelete,
 }: {
   isOutgoing: boolean;
   onReply: () => void;
+  onEdit?: () => void;
   onTogglePicker: (e: React.MouseEvent) => void;
   onDelete?: () => void;
 }) {
@@ -561,6 +581,16 @@ function MessageActions({
       >
         <Reply className="h-3.5 w-3.5" />
       </button>
+      {isOutgoing && onEdit && (
+        <button
+          type="button"
+          onClick={onEdit}
+          className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-blue-600 dark:text-slate-500 dark:hover:bg-slate-800 dark:hover:text-blue-400"
+          title="Edit message"
+        >
+          <Pencil className="h-3.5 w-3.5" />
+        </button>
+      )}
       {isOutgoing && onDelete && (
         <button
           type="button"
