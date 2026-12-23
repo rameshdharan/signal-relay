@@ -51,9 +51,18 @@
   padding-top: calc(0.75rem + env(safe-area-inset-top, 0px));
 }
 
+/* Prevent iOS native text-selection callout on action sheets and popovers */
+.no-touch-select,
+.no-touch-select * {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
 /* Prevent iOS native text-selection callout from hijacking long-press on touch devices */
 @media (hover: none) and (pointer: coarse) {
-  .touch-bubble {
+  .touch-bubble,
+  .touch-bubble * {
     -webkit-touch-callout: none;
     -webkit-user-select: none;
     user-select: none;

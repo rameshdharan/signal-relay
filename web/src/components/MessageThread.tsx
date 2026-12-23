@@ -100,6 +100,7 @@ export function MessageThread({
     longPressTimerRef.current = window.setTimeout(() => {
       longPressTimerRef.current = null;
       longPressFiredRef.current = true;
+      window.getSelection?.()?.removeAllRanges();
       setPickerMsgId(null);
       setActionSheetMsgId(msg.id);
       if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
@@ -587,7 +588,8 @@ export function MessageThread({
       {actionSheetMsg && (
         <div
           onClick={() => setActionSheetMsgId(null)}
-          className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-3 backdrop-blur-xs sm:items-center"
+          onContextMenu={(e) => e.preventDefault()}
+          className="no-touch-select fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-3 backdrop-blur-xs sm:items-center"
         >
           <div
             onClick={(e) => e.stopPropagation()}
